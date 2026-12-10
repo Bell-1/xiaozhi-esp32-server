@@ -210,7 +210,7 @@ set -a; source .env; set +a
 | `MYSQL_ROOT_PASSWORD` | Docker MySQL root 密码 | `123456` |
 | `REDIS_HOST` / `REDIS_PORT` / `REDIS_PASSWORD` | Redis 连接 | `127.0.0.1` / `6379` / 空 |
 | `XIAOZHI_SERVICE_TOKEN` | manager-api 与 xiaozhi-server 内部鉴权 token | `xiaozhi-internal-2026` |
-| `KNIFE4J_USERNAME` / `KNIFE4J_PASSWORD` | Knife4j 文档认证 | `admin` / `admin` |
+| `KNIFE4J_USERNAME` / `KNIFE4J_PASSWORD` | Knife4j 文档认证 | `renren` / `admin` |
 | `QWEATHER_API_BASE` / `QWEATHER_API_KEY` | MCP 和风天气服务 | 无 |
 
 > 生产环境务必覆盖 `XIAOZHI_SERVICE_TOKEN`、MySQL/Redis 密码，不要使用默认值。
