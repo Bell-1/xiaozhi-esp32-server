@@ -2,6 +2,7 @@ package xiaozhi.modules.agent.service.impl;
 
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.util.Date;
 import java.util.List;
 import java.util.concurrent.Executor;
 import java.util.stream.Collectors;
@@ -28,6 +29,7 @@ import lombok.extern.slf4j.Slf4j;
 import xiaozhi.common.constant.Constant;
 import xiaozhi.common.exception.ErrorCode;
 import xiaozhi.common.exception.RenException;
+import xiaozhi.common.utils.AudioUtils;
 import xiaozhi.common.utils.ConvertUtils;
 import xiaozhi.common.utils.JsonUtils;
 import xiaozhi.modules.agent.dao.AgentVoicePrintDao;
@@ -214,6 +216,115 @@ public class AgentVoicePrintServiceImpl extends CrudRepository<AgentVoicePrintDa
         }));
     }
 
+    @Override
+    public String insertFromBytes(String agentId, String sourceName, String introduce, byte[] audio, Long creator) {
+        if (audio == null || audio.length == 0) {
+            throw new RenException(ErrorCode.VOICEPRINT_AUDIO_EMPTY);
+        }
+        // 小程序录音可能为 mp3/aac 等格式，统一转成 16k 单声道 WAV
+        audio = AudioUtils.toWav16kMono(audio);
+        ByteArrayResource resource = new ByteArrayResource(audio) {
+            @Override
+            public String getFilename() {
+                return "VoicePrint.WAV";
+            }
+        };
+        // 识别是否已注册过相同声纹（声纹归属用户，在本人已注册声纹中查重）
+        List<AgentVoicePrintEntity> ownedVoicePrints = baseMapper.selectList(new LambdaQueryWrapper<AgentVoicePrintEntity>()
+                .select(AgentVoicePrintEntity::getId)
+                .eq(AgentVoicePrintEntity::getOwnerAppUserId, creator));
+        List<String> ownedIds = ownedVoicePrints.stream().map(AgentVoicePrintEntity::getId)
+                .collect(Collectors.toList());
+        IdentifyVoicePrintResponse response = identifyVoicePrintByIds(ownedIds, resource);
+        if (response != null && response.getScore() > RECOGNITION) {
+            AgentVoicePrintEntity existingVoicePrint = baseMapper.selectById(response.getSpeakerId());
+            String existingUserName = existingVoicePrint != null ? existingVoicePrint.getSourceName() : "未知用户";
+            throw new RenException(ErrorCode.VOICEPRINT_ALREADY_REGISTERED, existingUserName);
+        }
+        // 录音没有对话音频ID，先落库生成音频记录，满足 audio_id 非空约束并便于追溯
+        String audioId = agentChatAudioService.saveAudio(audio);
+        AgentVoicePrintEntity entity = new AgentVoicePrintEntity();
+        entity.setAgentId(agentId == null ? "" : agentId);
+        entity.setOwnerAppUserId(creator);
+        entity.setAudioId(audioId);
+        entity.setSourceName(sourceName);
+        entity.setIntroduce(introduce);
+        entity.setCreator(creator);
+        entity.setUpdater(creator);
+        entity.setCreateDate(new Date());
+        entity.setUpdateDate(new Date());
+
+        return transactionTemplate.execute(status -> {
+            try {
+                int row = baseMapper.insert(entity);
+                if (row != 1) {
+                    status.setRollbackOnly();
+                    return null;
+                }
+                registerVoicePrint(entity.getId(), resource);
+                return entity.getId();
+            } catch (RenException e) {
+                status.setRollbackOnly();
+                throw e;
+            } catch (Exception e) {
+                status.setRollbackOnly();
+                log.error("保存声纹错误原因：{}", e.getMessage());
+                throw new RenException(ErrorCode.VOICE_PRINT_SAVE_ERROR);
+            }
+        });
+    }
+
+    @Override
+    public boolean updateInfo(String id, String sourceName, String introduce, Long creator) {
+        AgentVoicePrintEntity entity = baseMapper.selectOne(new LambdaQueryWrapper<AgentVoicePrintEntity>()
+                .eq(AgentVoicePrintEntity::getId, id)
+                .and(w -> w.eq(AgentVoicePrintEntity::getOwnerAppUserId, creator)
+                        .or().eq(AgentVoicePrintEntity::getCreator, creator)));
+        if (entity == null) {
+            return false;
+        }
+        if (sourceName != null) {
+            entity.setSourceName(sourceName);
+        }
+        if (introduce != null) {
+            entity.setIntroduce(introduce);
+        }
+        entity.setUpdater(creator);
+        entity.setUpdateDate(new Date());
+        return baseMapper.updateById(entity) == 1;
+    }
+
+    @Override
+    public boolean deleteByCreator(String id, Long creator) {
+        boolean deleted = Boolean.TRUE.equals(transactionTemplate.execute(status -> {
+            try {
+                int row = baseMapper.delete(new LambdaQueryWrapper<AgentVoicePrintEntity>()
+                        .eq(AgentVoicePrintEntity::getId, id)
+                        .and(w -> w.eq(AgentVoicePrintEntity::getOwnerAppUserId, creator)
+                                .or().eq(AgentVoicePrintEntity::getCreator, creator)));
+                if (row != 1) {
+                    status.setRollbackOnly();
+                    return false;
+                }
+                return true;
+            } catch (Exception e) {
+                status.setRollbackOnly();
+                log.error("删除声纹存在错误原因：{}", e.getMessage());
+                throw new RenException(ErrorCode.VOICEPRINT_DELETE_ERROR);
+            }
+        }));
+        if (deleted) {
+            taskExecutor.execute(() -> {
+                try {
+                    cancelVoicePrint(id);
+                } catch (RuntimeException e) {
+                    log.error("删除声纹存在运行时错误原因：{}，id：{}", e.getMessage(), id);
+                }
+            });
+        }
+        return deleted;
+    }
+
     /**
      * 获取生纹接口URI对象
      *
@@ -311,11 +422,17 @@ public class AgentVoicePrintServiceImpl extends CrudRepository<AgentVoicePrintDa
         // 创建请求体
         HttpEntity<MultiValueMap<String, Object>> requestEntity = new HttpEntity<>(body, headers);
         // 发送 POST 请求
-        ResponseEntity<String> response = restTemplate.postForEntity(requestUrl, requestEntity, String.class);
+        ResponseEntity<String> response;
+        try {
+            response = restTemplate.postForEntity(requestUrl, requestEntity, String.class);
+        } catch (Exception e) {
+            log.error("声纹注册失败,请求路径：{}，原因：{}", requestUrl, e.getMessage());
+            throw new RenException("声纹注册失败，请录制 5-10 秒清晰人声后重试");
+        }
 
         if (response.getStatusCode() != HttpStatus.OK) {
             log.error("声纹注册失败,请求路径：{}", requestUrl);
-            throw new RenException(ErrorCode.VOICEPRINT_REGISTER_REQUEST_ERROR);
+            throw new RenException("声纹注册失败，请录制 5-10 秒清晰人声后重试");
         }
         // 检查响应内容
         String responseBody = response.getBody();
@@ -369,9 +486,17 @@ public class AgentVoicePrintServiceImpl extends CrudRepository<AgentVoicePrintDa
                 .selectList(new LambdaQueryWrapper<AgentVoicePrintEntity>()
                         .select(AgentVoicePrintEntity::getId)
                         .eq(AgentVoicePrintEntity::getAgentId, agentId));
+        List<String> ids = agentVoicePrintList.stream().map(AgentVoicePrintEntity::getId)
+                .collect(Collectors.toList());
+        return identifyVoicePrintByIds(ids, resource);
+    }
 
+    /**
+     * 在给定的声纹id集合中识别音频。
+     */
+    private IdentifyVoicePrintResponse identifyVoicePrintByIds(List<String> voiceprintIds, ByteArrayResource resource) {
         // 声纹数量为0，说明还没注册过声纹不需要发生识别请求
-        if (agentVoicePrintList.isEmpty()) {
+        if (voiceprintIds == null || voiceprintIds.isEmpty()) {
             return null;
         }
         // 处理声纹接口地址，获取前缀
@@ -382,9 +507,7 @@ public class AgentVoicePrintServiceImpl extends CrudRepository<AgentVoicePrintDa
         MultiValueMap<String, Object> body = new LinkedMultiValueMap<>();
 
         // 创建speaker_id参数
-        String speakerIds = agentVoicePrintList.stream()
-                .map(AgentVoicePrintEntity::getId)
-                .collect(Collectors.joining(","));
+        String speakerIds = String.join(",", voiceprintIds);
         body.add("speaker_ids", speakerIds);
         body.add("file", resource);
 

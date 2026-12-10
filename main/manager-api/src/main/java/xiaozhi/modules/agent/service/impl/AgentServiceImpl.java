@@ -82,9 +82,10 @@ public class AgentServiceImpl extends BaseServiceImpl<AgentDao, AgentEntity> imp
 
     @Override
     public PageData<AgentEntity> adminAgentList(Map<String, Object> params) {
+        // 运营后台只管理系统/运营创建的智能体，用户智能体不可见
         IPage<AgentEntity> page = agentDao.selectPage(
                 getPage(params, "agent_name", true),
-                new QueryWrapper<>());
+                new QueryWrapper<AgentEntity>().isNull("owner_app_user_id"));
         return new PageData<>(page.getRecords(), page.getTotal());
     }
 
@@ -148,6 +149,10 @@ public class AgentServiceImpl extends BaseServiceImpl<AgentDao, AgentEntity> imp
 
     private boolean hasAgentPermission(AgentEntity agent, Long userId) {
         if (agent == null) {
+            return false;
+        }
+        // 家长端用户智能体仅本人可见，运营后台无权限访问
+        if (agent.getOwnerAppUserId() != null) {
             return false;
         }
         if (isCurrentUserSuperAdmin()) {
@@ -665,8 +670,8 @@ public class AgentServiceImpl extends BaseServiceImpl<AgentDao, AgentEntity> imp
 
         // 设置默认插件
         List<AgentPluginMapping> toInsert = new ArrayList<>();
-        // 播放音乐、查天气、查新闻
-        String[] pluginIds = new String[] { "SYSTEM_PLUGIN_MUSIC", "SYSTEM_PLUGIN_WEATHER",
+        // 播放音乐、查新闻（天气查询由 MCP 提供，不再作为本地插件）
+        String[] pluginIds = new String[] { "SYSTEM_PLUGIN_MUSIC",
                 "SYSTEM_PLUGIN_NEWS_NEWSNOW" };
         for (String pluginId : pluginIds) {
             ModelProviderDTO provider = modelProviderService.getById(pluginId);

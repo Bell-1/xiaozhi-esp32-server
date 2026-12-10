@@ -16,6 +16,52 @@ from core.utils.tts import convert_percentage_to_range
 TAG = __name__
 logger = setup_logging()
 
+# 支持多情感的音色，只有这些音色才能使用 <emotion> 标签
+_EMOTION_VOICES = {
+    "zhimiao_emo",
+    "zhimi_emo",
+    "zhibei_emo",
+    "zhitian_emo",
+    "zhiyan_emo",
+    "zhifeng_emo",
+    "zhibing_emo",
+}
+
+# 按句推断情绪的关键词规则，命中即停止；顺序影响优先级
+_EMOTION_RULES = (
+    (("没关系", "别怕", "不怕", "抱抱", "陪着你", "慢慢来", "加油", "不怪你", "不用怕"), "affectionate"),
+    (("难过", "伤心", "想哭", "哭了", "委屈", "对不起", "抱歉", "遗憾", "唉", "舍不得", "害怕"), "sad"),
+    (("哇", "天哪", "真的吗", "竟然", "居然", "不会吧", "好厉害", "太神奇", "吓我一跳"), "surprise"),
+    (("开心", "高兴", "太棒", "好棒", "喜欢", "哈哈", "太好啦", "太好了", "真好", "好玩"), "happy"),
+)
+
+
+# 情绪家族：同族之间听感接近，可自然微调；跨族切换需要受限，避免突兀
+_EMOTION_FAMILY = {
+    "living": "soft",
+    "gentle": "soft",
+    "affectionate": "soft",
+    "happy": "up",
+    "surprise": "up",
+    "sad": "down",
+}
+
+
+def _emotion_family(emotion):
+    return _EMOTION_FAMILY.get(emotion, "other")
+
+
+def _infer_emotion_cue(text):
+    """只根据明确的词句线索推断情绪，不按标点判断。
+
+    逐句按标点换情绪会让分句之间来回跳，听感很突兀。
+    """
+    for words, emotion in _EMOTION_RULES:
+        if any(word in text for word in words):
+            return emotion
+    return None
+
+
 
 class AccessToken:
     @staticmethod
@@ -95,6 +141,11 @@ class TTSProvider(TTSProviderBase):
     def __init__(self, config, delete_audio_file):
         super().__init__(config, delete_audio_file)
 
+        # 整轮回复的情绪基调，避免逐句情绪大跨度跳变
+        self._reply_emotion = None
+        self._emotion_sentence_count = 0
+        self._emotion_switch_used = False
+
         # 新增空值判断逻辑
         self.access_key_id = config.get("access_key_id")
         self.access_key_secret = config.get("access_key_secret")
@@ -170,10 +221,76 @@ class TTSProvider(TTSProviderBase):
         #              f"剩余 {remaining:.2f}秒")
         return time.time() > self.expire_time
 
+    def _on_new_reply(self):
+        """新一轮回复开始：重置情绪平滑状态"""
+        self._reply_emotion = None
+        self._emotion_sentence_count = 0
+        self._emotion_switch_used = False
+
+    def _pick_reply_style(self, text):
+        """为整轮回复选定稳定的语气，避免分句之间情感大幅跳变。
+
+        - 用户情绪带来的语气（reply_emotion_bias）整轮生效；
+        - 否则用第一句的明确线索定基调，之后同族内可自然微调，
+          跨族切换整轮最多一次，防止听感突兀。
+        """
+        bias = getattr(self.conn, "reply_emotion_bias", None) or {}
+        forced = bias.get("force_emotion")
+        rate = bias.get("rate")
+        if forced:
+            return forced, rate
+
+        cue = _infer_emotion_cue(text)
+
+        if self._reply_emotion is None:
+            self._reply_emotion = cue or "living"
+            self._emotion_sentence_count = 0
+            self._emotion_switch_used = False
+            return self._reply_emotion, rate
+
+        self._emotion_sentence_count += 1
+        if cue and cue != self._reply_emotion:
+            if _emotion_family(cue) == _emotion_family(self._reply_emotion):
+                # 同族微调，听感接近
+                self._reply_emotion = cue
+            elif not self._emotion_switch_used and self._emotion_sentence_count >= 2:
+                # 跨族最多切换一次，且前面已经说过内容
+                self._reply_emotion = cue
+                self._emotion_switch_used = True
+        return self._reply_emotion, rate
+
+    def _apply_tts_style(self, text):
+        """按句包装 SSML：情绪 +（可选）语速
+
+        优先级：连接上的 tts_style（如讲故事）> 用户情绪基调 / 整轮稳定语气。
+        """
+        if text.lstrip().startswith("<speak"):
+            return text
+        style = getattr(self.conn, "tts_style", None)
+        if style:
+            emotion = style.get("emotion")
+            rate = style.get("rate")
+        else:
+            emotion, rate = self._pick_reply_style(text)
+        if not emotion and rate is None:
+            return text
+        # 非多情感音色使用情绪标签会报错，此时只保留语速
+        if emotion and self.voice not in _EMOTION_VOICES:
+            emotion = None
+        if not emotion and rate is None:
+            return text
+        # SSML 中的特殊字符需要转义
+        safe_text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        if emotion:
+            safe_text = f'<emotion category="{emotion}" intensity="1.0">{safe_text}</emotion>'
+        rate_attr = f' rate="{int(rate)}"' if rate is not None else ""
+        return f"<speak{rate_attr}>{safe_text}</speak>"
+
     async def text_to_speak(self, text, output_file):
         if self._is_token_expired():
             logger.warning("Token已过期，正在自动刷新...")
             self._refresh_token()
+        text = self._apply_tts_style(text)
         request_json = {
             "appkey": self.appkey,
             "token": self.token,

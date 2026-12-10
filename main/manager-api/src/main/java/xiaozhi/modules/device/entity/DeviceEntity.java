@@ -46,6 +46,42 @@ public class DeviceEntity {
     @Schema(description = "固件版本号")
     private String appVersion;
 
+    @Schema(description = "电量百分比")
+    private Integer batteryLevel;
+
+    @Schema(description = "是否充电 0否 1是")
+    private Integer batteryCharging;
+
+    @Schema(description = "音量 0-100")
+    private Integer volume;
+
+    @Schema(description = "Wi-Fi SSID")
+    private String wifiSsid;
+
+    @Schema(description = "Wi-Fi 信号强度 dBm")
+    private Integer wifiRssi;
+
+    @Schema(description = "局域网 IP")
+    private String wifiIp;
+
+    @Schema(description = "指标上报时间")
+    private Date metricsUpdatedAt;
+
+    @Schema(description = "OTA状态 idle/pending/downloading/success/failed")
+    private String otaStatus;
+
+    @Schema(description = "升级失败原因")
+    private String otaError;
+
+    @Schema(description = "OTA进度 0-100")
+    private Integer otaProgress;
+
+    @Schema(description = "目标固件版本")
+    private String otaTargetVersion;
+
+    @Schema(description = "OTA状态更新时间")
+    private Date otaUpdatedAt;
+
     @Schema(description = "排序")
     private Integer sort;
 

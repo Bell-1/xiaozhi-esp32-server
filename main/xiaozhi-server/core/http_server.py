@@ -2,6 +2,7 @@ import asyncio
 from aiohttp import web
 from config.logger import setup_logging
 from core.api.ota_handler import OTAHandler
+from core.api.tts_preview_handler import TtsPreviewHandler
 from core.api.vision_handler import VisionHandler
 
 TAG = __name__
@@ -13,6 +14,7 @@ class SimpleHttpServer:
         self.logger = setup_logging()
         self.ota_handler = OTAHandler(config)
         self.vision_handler = VisionHandler(config)
+        self.tts_preview_handler = TtsPreviewHandler(config)
 
     def _get_websocket_url(self, local_ip: str, port: int) -> str:
         """获取websocket地址
@@ -71,6 +73,10 @@ class SimpleHttpServer:
                         ),
                         web.options(
                             "/mcp/vision/explain", self.vision_handler.handle_options
+                        ),
+                        web.post(
+                            "/internal/tts/preview",
+                            self.tts_preview_handler.handle_post,
                         ),
                     ]
                 )

@@ -54,7 +54,6 @@ class LLMPerformanceTester:
                 content = content.replace("{{today_weekday}}", "星期六")
                 content = content.replace("{{lunar_date}}", "甲辰年七月十四")
                 content = content.replace("{{local_address}}", "北京市")
-                content = content.replace("{{weather_info}}", "今天晴，25-32℃")
                 return content
         except Exception as e:
             print(f"无法加载系统提示词文件: {e}")

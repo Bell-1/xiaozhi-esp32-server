@@ -1,0 +1,16 @@
+{
+  "name": "device-provisioning",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "产线设备登记工具：批量导入 MAC 到 ai_device 并生成可打印的 MAC 二维码贴纸",
+  "bin": {
+    "device-provision": "provision.mjs"
+  },
+  "scripts": {
+    "start": "node provision.mjs"
+  },
+  "dependencies": {
+    "qrcode": "^1.5.4"
+  }
+}

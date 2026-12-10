@@ -42,6 +42,8 @@ class TTSProviderBase(ABC):
             raise ValueError("tts_timeout must be a positive finite number")
         self.tts_text_queue = queue.Queue()
         self.tts_audio_queue = queue.Queue()
+        # 实例级停止信号，用于热切换时安全退出本实例的线程，避免线程泄漏
+        self._stop_event = threading.Event()
         self.tts_audio_first_sentence = True
         self.before_stop_play_files = []
         self.report_on_last = False
@@ -107,6 +109,8 @@ class TTSProviderBase(ABC):
         )
         self.processed_chars = 0
         self.is_first_sentence = True
+        # 当前分句结尾的标点，供 TTS 子类推断这一句的情绪
+        self._segment_punct = None
 
     def generate_filename(self, extension=".wav"):
         return os.path.join(
@@ -302,9 +306,21 @@ class TTSProviderBase(ABC):
                 )
             )
 
+    def _on_new_reply(self):
+        """新一轮回复开始时的钩子，子类可重置回复级状态"""
+        pass
+
+    @property
+    def stop_requested(self):
+        """本实例被停止或连接被关闭时返回 True"""
+        if self._stop_event.is_set():
+            return True
+        conn = self.conn
+        return conn is not None and conn.stop_event.is_set()
+
     async def open_audio_channels(self, conn):
         self.conn = conn
-
+        self._stop_event.clear()
         # 根据conn的sample_rate创建编码器，如果子类已经创建则不覆盖（IndexTTS接口返回为24kHZ-待重采样处理）
         if not hasattr(self, 'opus_encoder') or self.opus_encoder is None:
             self.opus_encoder = opus_encoder_utils.OpusEncoderUtils(
@@ -367,7 +383,7 @@ class TTSProviderBase(ABC):
     # 这里默认是非流式的处理方式
     # 流式处理方式请在子类中重写
     def tts_text_priority_thread(self):
-        while not self.conn.stop_event.is_set():
+        while not self.stop_requested:
             try:
                 message = self.tts_text_queue.get(timeout=1)
                 if self.conn.client_abort:
@@ -382,6 +398,7 @@ class TTSProviderBase(ABC):
                     self.tts_text_buff = []
                     self.is_first_sentence = True
                     self.tts_audio_first_sentence = True
+                    self._on_new_reply()
                 elif ContentType.TEXT == message.content_type:
                     self.tts_text_buff.append(message.content_detail)
                     while True:
@@ -414,7 +431,7 @@ class TTSProviderBase(ABC):
         # 需要上报的文本和音频列表
         enqueue_text = None
         enqueue_audio = []
-        while not self.conn.stop_event.is_set():
+        while not self.stop_requested:
             text = None
             try:
                 try:
@@ -425,7 +442,7 @@ class TTSProviderBase(ABC):
                         sentence_type, audio_datas, text = item
                         sentence_id = None
                 except queue.Empty:
-                    if self.conn.stop_event.is_set():
+                    if self.stop_requested:
                         break
                     continue
 
@@ -478,6 +495,7 @@ class TTSProviderBase(ABC):
 
     async def close(self):
         """资源清理方法"""
+        self._stop_event.set()
         self._sentence_text_map.clear()
         if hasattr(self, "ws") and self.ws:
             await self.ws.close()
@@ -593,6 +611,11 @@ class TTSProviderBase(ABC):
             )
         if cut_pos != -1:
             segment_text_raw = current_text[: cut_pos + 1]
+            # 记下本句结尾标点，供按句区分情绪
+            self._segment_punct = next(
+                (ch for ch in reversed(segment_text_raw) if ch in "。！？!?；;…"),
+                None,
+            )
             segment_text = textUtils.get_string_no_punctuation_or_emoji(
                 segment_text_raw
             )
@@ -647,6 +670,10 @@ class TTSProviderBase(ABC):
         full_text = "".join(self.tts_text_buff)
         remaining_text = full_text[self.processed_chars :]
         if remaining_text:
+            self._segment_punct = next(
+                (ch for ch in reversed(remaining_text) if ch in "。！？!?；;…"),
+                None,
+            )
             segment_text = textUtils.get_string_no_punctuation_or_emoji(remaining_text)
             if segment_text:
                 self.to_tts_stream(segment_text, opus_handler=opus_handler)

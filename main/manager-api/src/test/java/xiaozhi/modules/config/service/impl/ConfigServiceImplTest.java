@@ -18,6 +18,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import xiaozhi.common.redis.RedisKeys;
 import xiaozhi.common.redis.RedisUtils;
 import xiaozhi.modules.agent.dao.AgentVoicePrintDao;
+import xiaozhi.modules.app.dao.AppDeviceVoiceprintMapper;
 import xiaozhi.modules.agent.service.AgentContextProviderService;
 import xiaozhi.modules.agent.service.AgentMcpAccessPointService;
 import xiaozhi.modules.agent.service.AgentPluginMappingService;
@@ -91,6 +92,8 @@ class ConfigServiceImplTest {
                 mock(AgentContextProviderService.class),
                 mock(VoiceCloneService.class),
                 mock(AgentVoicePrintDao.class),
+                mock(AppDeviceVoiceprintMapper.class),
+                mock(xiaozhi.modules.app.dao.AppDeviceBindingMapper.class),
                 mock(CorrectWordFileService.class));
     }
 }

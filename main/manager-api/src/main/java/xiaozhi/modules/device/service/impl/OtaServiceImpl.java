@@ -82,4 +82,12 @@ public class OtaServiceImpl extends BaseServiceImpl<OtaDao, OtaEntity> implement
                 .last("LIMIT 1");
         return baseDao.selectOne(wrapper);
     }
+
+    @Override
+    public List<OtaEntity> listByType(String type) {
+        QueryWrapper<OtaEntity> wrapper = new QueryWrapper<>();
+        wrapper.eq("type", type)
+                .orderByDesc("update_date");
+        return baseDao.selectList(wrapper);
+    }
 }

@@ -48,6 +48,10 @@ async def main():
     check_ffmpeg_installed()
     config = await load_config()
 
+    # 把历史 JSON 提醒迁移到服务端数据库（只执行一次，成功后改名备份）
+    from core.utils import scheduled_tasks as schedule_store
+    asyncio.create_task(asyncio.to_thread(schedule_store.migrate_legacy_json))
+
     # auth_key优先级：配置文件server.auth_key > manager-api.secret > 自动生成
     # auth_key用于jwt认证，比如视觉分析接口的jwt认证、ota接口的token生成与websocket认证
     # 获取配置文件中的auth_key
@@ -66,7 +70,7 @@ async def main():
     stdin_task = asyncio.create_task(monitor_stdin())
 
     # 预热唤醒词音频编码缓存，让首条连接就命中
-    asyncio.create_task(preheat_wakeup_audio_cache())
+    asyncio.create_task(preheat_wakeup_audio_cache(config))
 
     # 启动全局GC管理器（5分钟清理一次）
     gc_manager = get_gc_manager(interval_seconds=300)

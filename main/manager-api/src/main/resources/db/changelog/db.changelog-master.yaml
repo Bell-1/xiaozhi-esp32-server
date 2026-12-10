@@ -795,3 +795,115 @@ databaseChangeLog:
         - sqlFile:
             encoding: utf8
             path: classpath:db/changelog/202611181622.sql
+  - changeSet:
+      id: 202611261200
+      author: RanChen
+      changes:
+        - sqlFile:
+            encoding: utf8
+            path: classpath:db/changelog/202611261200.sql
+  - changeSet:
+      id: 202612031200
+      author: product
+      changes:
+        - sqlFile:
+            encoding: utf8
+            path: classpath:db/changelog/202612031200.sql
+  - changeSet:
+      id: 202612031800
+      author: product
+      changes:
+        - sqlFile:
+            encoding: utf8
+            path: classpath:db/changelog/202612031800.sql
+  - changeSet:
+      id: 202612032100
+      author: product
+      changes:
+        - sqlFile:
+            encoding: utf8
+            path: classpath:db/changelog/202612032100.sql
+  - changeSet:
+      id: 202612032300
+      author: product
+      changes:
+        - sqlFile:
+            encoding: utf8
+            path: classpath:db/changelog/202612032300.sql
+  - changeSet:
+      id: 202612032400
+      author: product
+      changes:
+        - sqlFile:
+            encoding: utf8
+            path: classpath:db/changelog/202612032400.sql
+  - changeSet:
+      id: 202612032500
+      author: product
+      changes:
+        - sqlFile:
+            encoding: utf8
+            path: classpath:db/changelog/202612032500.sql
+  - changeSet:
+      id: 202612032600
+      author: product
+      changes:
+        - sqlFile:
+            encoding: utf8
+            path: classpath:db/changelog/202612032600.sql
+  - changeSet:
+      id: 202612032700
+      author: product
+      changes:
+        - sqlFile:
+            encoding: utf8
+            path: classpath:db/changelog/202612032700.sql
+  - changeSet:
+      id: 202612032800
+      author: product
+      changes:
+        - sqlFile:
+            encoding: utf8
+            path: classpath:db/changelog/202612032800.sql
+  - changeSet:
+      id: 202612041000
+      author: product
+      changes:
+        - sqlFile:
+            encoding: utf8
+            path: classpath:db/changelog/202612041000.sql
+  - changeSet:
+      id: 202612041100
+      author: product
+      changes:
+        - sqlFile:
+            encoding: utf8
+            path: classpath:db/changelog/202612041100.sql
+  - changeSet:
+      id: 202612041200
+      author: product
+      changes:
+        - sqlFile:
+            encoding: utf8
+            path: classpath:db/changelog/202612041200.sql
+  - changeSet:
+      id: 202612071000
+      author: product
+      changes:
+        - sqlFile:
+            encoding: utf8
+            path: classpath:db/changelog/202612071000.sql
+  - changeSet:
+      id: 202612071100
+      author: product
+      changes:
+        - sqlFile:
+            encoding: utf8
+            path: classpath:db/changelog/202612071100.sql
+  - changeSet:
+      id: 202612091200
+      author: product
+      changes:
+        - sqlFile:
+            encoding: utf8
+            path: classpath:db/changelog/202612091200.sql

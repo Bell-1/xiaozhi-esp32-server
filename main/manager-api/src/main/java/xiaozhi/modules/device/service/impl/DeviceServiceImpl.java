@@ -60,9 +60,12 @@ import xiaozhi.modules.device.dto.DeviceReportRespDTO;
 import xiaozhi.modules.device.entity.DeviceEntity;
 import xiaozhi.modules.device.entity.OtaEntity;
 import xiaozhi.modules.device.service.DeviceAddressBookService;
+import xiaozhi.modules.device.service.DeviceOtaHistoryService;
 import xiaozhi.modules.device.service.DeviceService;
 import xiaozhi.modules.device.service.OtaService;
 import xiaozhi.modules.device.vo.UserShowDeviceListVO;
+import xiaozhi.modules.app.dao.AppDeviceBindingMapper;
+import xiaozhi.modules.app.entity.AppDeviceBindingEntity;
 import xiaozhi.modules.security.user.SecurityUser;
 import xiaozhi.modules.sys.service.SysParamsService;
 import xiaozhi.modules.sys.service.SysUserUtilService;
@@ -77,16 +80,34 @@ public class DeviceServiceImpl extends BaseServiceImpl<DeviceDao, DeviceEntity> 
     private final SysParamsService sysParamsService;
     private final RedisUtils redisUtils;
     private final OtaService otaService;
+    private final DeviceOtaHistoryService deviceOtaHistoryService;
     private final DeviceAddressBookService deviceAddressBookService;
+    private final AppDeviceBindingMapper appDeviceBindingMapper;
 
     @Async
     public void updateDeviceConnectionInfo(String agentId, String deviceId, String appVersion) {
+        updateDeviceConnectionInfo(agentId, deviceId, appVersion, null, null, null);
+    }
+
+    @Async
+    public void updateDeviceConnectionInfo(String agentId, String deviceId, String appVersion,
+            String wifiSsid, Integer wifiRssi, String wifiIp) {
         try {
             DeviceEntity device = new DeviceEntity();
             device.setId(deviceId);
             device.setLastConnectedAt(new Date());
+            device.setMetricsUpdatedAt(new Date());
             if (StringUtils.isNotBlank(appVersion)) {
                 device.setAppVersion(appVersion);
+            }
+            if (StringUtils.isNotBlank(wifiSsid)) {
+                device.setWifiSsid(wifiSsid);
+            }
+            if (wifiRssi != null) {
+                device.setWifiRssi(wifiRssi);
+            }
+            if (StringUtils.isNotBlank(wifiIp)) {
+                device.setWifiIp(wifiIp);
             }
             deviceDao.updateById(device);
             if (StringUtils.isNotBlank(agentId)) {
@@ -248,6 +269,22 @@ public class DeviceServiceImpl extends BaseServiceImpl<DeviceDao, DeviceEntity> 
 
         response.setWebsocket(websocket);
 
+        // 自定义唤醒词：固件启动时会读取该配置，重启设备后生效
+        DeviceReportRespDTO.Wakeup wakeup = new DeviceReportRespDTO.Wakeup();
+        wakeup.setWord("");
+        wakeup.setCommand("");
+        if (deviceById != null) {
+            AppDeviceBindingEntity binding = appDeviceBindingMapper.selectOne(
+                    new QueryWrapper<AppDeviceBindingEntity>()
+                            .eq("device_id", macAddress).last("limit 1"));
+            if (binding != null && StringUtils.isNotBlank(binding.getWakeupWord())
+                    && xiaozhi.modules.app.util.WakeupWordUtils.isCommandValid(binding.getWakeupWordCommand())) {
+                wakeup.setWord(binding.getWakeupWord());
+                wakeup.setCommand(binding.getWakeupWordCommand());
+            }
+        }
+        response.setWakeup(wakeup);
+
         // 添加MQTT UDP配置
         // 从系统参数获取MQTT Gateway地址，仅在配置有效时使用
         String mqttUdpConfig = sysParamsService.getValue(Constant.SERVER_MQTT_GATEWAY, true);
@@ -266,12 +303,22 @@ public class DeviceServiceImpl extends BaseServiceImpl<DeviceDao, DeviceEntity> 
         }
 
         if (deviceById != null) {
-            // 如果设备存在，则异步更新上次连接时间和版本信息
+            // 如果设备存在，则异步更新上次连接时间、版本与网络信息
             String appVersion = deviceReport.getApplication() != null ? deviceReport.getApplication().getVersion()
                     : null;
+            DeviceReportReqDTO.BoardInfo boardInfo = deviceReport.getBoard();
+            String wifiSsid = boardInfo == null ? null : boardInfo.getSsid();
+            Integer wifiRssi = boardInfo == null ? null : boardInfo.getRssi();
+            String wifiIp = boardInfo == null ? null : boardInfo.getIp();
+            DeviceReportReqDTO.OtaInfo reportedOta = deviceReport.getOta();
+            boolean explicitOta = reportedOta != null && StringUtils.isNotBlank(reportedOta.getUpgradeStatus());
+            if (explicitOta) {
+                applyReportedOta(deviceById, reportedOta);
+            }
+            updateOtaProgress(deviceById, appVersion, explicitOta);
             // 通过Spring代理调用异步方法
             ((DeviceServiceImpl) AopContext.currentProxy()).updateDeviceConnectionInfo(deviceById.getAgentId(),
-                    deviceById.getId(), appVersion);
+                    deviceById.getId(), appVersion, wifiSsid, wifiRssi, wifiIp);
         } else {
             // 如果设备不存在，则生成激活码
             DeviceReportRespDTO.Activation code = buildActivation(macAddress, deviceReport);
@@ -293,6 +340,71 @@ public class DeviceServiceImpl extends BaseServiceImpl<DeviceDao, DeviceEntity> 
     public List<UserShowDeviceListVO> getUserDeviceList(Long userId, String agentId) {
         List<DeviceEntity> devices = getUserDevices(userId, agentId);
         return devices.stream().map(this::toUserShowDeviceListVO).toList();
+    }
+
+    @Override
+    public List<UserShowDeviceListVO> getAgentDeviceList(String agentId) {
+        if (StringUtils.isBlank(agentId)) {
+            return List.of();
+        }
+        QueryWrapper<DeviceEntity> wrapper = new QueryWrapper<>();
+        wrapper.eq("agent_id", agentId);
+        return baseDao.selectList(wrapper).stream().map(this::toUserShowDeviceListVO).toList();
+    }
+
+    @Override
+    public boolean pushFirmwareUpgrade(DeviceEntity device, OtaEntity ota) {
+        if (device == null || ota == null || StringUtils.isBlank(ota.getId())) {
+            return false;
+        }
+        // 需要已配置 MQTT 网关管理接口，否则没有向设备主动下发的通道
+        String mqttGatewayUrl = sysParamsService.getValue("server.mqtt_manager_api", true);
+        if (StringUtils.isBlank(mqttGatewayUrl) || "null".equals(mqttGatewayUrl)) {
+            return false;
+        }
+        String otaUrl = sysParamsService.getValue(Constant.SERVER_OTA, true);
+        if (StringUtils.isBlank(otaUrl) || "null".equals(otaUrl)) {
+            return false;
+        }
+        // 生成一次性下载链接，供设备立即拉取
+        String uuid = UUID.randomUUID().toString().replace("-", "");
+        redisUtils.set(RedisKeys.getOtaIdKey(uuid), ota.getId());
+        String downloadUrl = otaUrl.replace("/ota/", "/otaMag/download/") + uuid;
+
+        String macAddress = Optional.ofNullable(device.getMacAddress()).orElse("unknown").replace(":", "_");
+        String groupId = Optional.ofNullable(device.getBoard()).orElse("GID_default").replace(":", "_");
+        String clientId = StrUtil.format("{}@@@{}@@@{}", groupId, macAddress, macAddress);
+        String url = StrUtil.format("http://{}/api/commands/{}", mqttGatewayUrl, clientId);
+
+        Map<String, Object> params = MapUtil
+                .builder(new HashMap<String, Object>())
+                .put("name", "self.upgrade_firmware")
+                .put("arguments", MapUtil.builder(new HashMap<String, Object>())
+                        .put("url", downloadUrl)
+                        .build())
+                .build();
+        Map<String, Object> payload = MapUtil
+                .builder(new HashMap<String, Object>())
+                .put("jsonrpc", "2.0")
+                .put("id", 2)
+                .put("method", "tools/call")
+                .put("params", params)
+                .build();
+        Map<String, Object> requestBody = MapUtil
+                .builder(new HashMap<String, Object>())
+                .put("type", "mcp")
+                .put("payload", payload)
+                .build();
+        try {
+            String resultMessage = postToMqttGateway(url, requestBody);
+            if (StringUtils.isBlank(resultMessage)) {
+                return false;
+            }
+            return JSONUtil.parseObj(resultMessage).getBool("success", false);
+        } catch (Exception e) {
+            log.warn("向设备 {} 下发固件升级指令失败: {}", macAddress, e.getMessage());
+            return false;
+        }
     }
 
     private UserShowDeviceListVO toUserShowDeviceListVO(DeviceEntity device) {
@@ -545,6 +657,78 @@ public class DeviceServiceImpl extends BaseServiceImpl<DeviceDao, DeviceEntity> 
         firmware.setVersion(ota == null ? currentVersion : ota.getVersion());
         firmware.setUrl(downloadUrl == null ? Constant.INVALID_FIRMWARE_URL : downloadUrl);
         return firmware;
+    }
+
+    /**
+     * 应用固件直接上报的真实升级状态与进度。
+     */
+    private void applyReportedOta(DeviceEntity device, DeviceReportReqDTO.OtaInfo info) {
+        String status = info.getUpgradeStatus();
+        int progress = info.getUpgradeProgress() == null
+                ? (device.getOtaProgress() == null ? 0 : device.getOtaProgress())
+                : Math.max(0, Math.min(info.getUpgradeProgress(), 100));
+        String error = "failed".equals(status) ? info.getUpgradeError() : null;
+
+        deviceDao.update(null, new UpdateWrapper<DeviceEntity>()
+                .eq("id", device.getId())
+                .set("ota_status", status)
+                .set("ota_progress", progress)
+                .set("ota_error", error)
+                .set("ota_updated_at", new Date()));
+
+        boolean updated = deviceOtaHistoryService.updateActive(device.getId(), status, progress, null, error);
+        if (!updated) {
+            deviceOtaHistoryService.create(device.getId(), device.getAppVersion(), device.getOtaTargetVersion(),
+                    status, progress, error);
+        }
+    }
+
+    @Override
+    public void reportOtaProgress(String macAddress, Integer progress, String status, String error) {
+        DeviceEntity device = getDeviceByMacAddress(macAddress);
+        if (device == null) {
+            return;
+        }
+        String otaStatus = StringUtils.isBlank(status) ? "downloading" : status;
+        int otaProgress = progress == null ? 0 : Math.max(0, Math.min(100, progress));
+        deviceDao.update(null, new UpdateWrapper<DeviceEntity>()
+                .eq("mac_address", macAddress)
+                .set("ota_status", otaStatus)
+                .set("ota_progress", otaProgress)
+                .set("ota_error", error)
+                .set("ota_updated_at", new Date()));
+        deviceOtaHistoryService.updateActive(device.getId(), otaStatus, otaProgress,
+                "success".equals(otaStatus) ? device.getOtaTargetVersion() : null, error);
+    }
+
+    /**
+     * 根据设备 OTA 检查上报的版本推进升级状态。
+     * pending：已触发等待设备联网；downloading：设备已联网检查但版本尚未更新；success：版本已达目标。
+     */
+    private void updateOtaProgress(DeviceEntity device, String reportedVersion, boolean explicitOta) {
+        String target = device.getOtaTargetVersion();
+        if (StringUtils.isBlank(target) || "success".equals(device.getOtaStatus())) {
+            return;
+        }
+        String status = device.getOtaStatus();
+        if (StringUtils.isNotBlank(reportedVersion) && compareVersions(reportedVersion, target) >= 0) {
+            deviceDao.update(null, new UpdateWrapper<DeviceEntity>()
+                    .eq("id", device.getId())
+                    .set("ota_status", "success")
+                    .set("ota_progress", 100)
+                    .set("ota_error", null)
+                    .set("ota_updated_at", new Date()));
+            deviceOtaHistoryService.updateActive(device.getId(), "success", 100, reportedVersion, null);
+        } else if (!explicitOta && ("pending".equals(status) || "idle".equals(status))) {
+            // 设备已联网并拿到固件信息，等待设备上报真实下载进度
+            int progress = device.getOtaProgress() == null ? 0 : device.getOtaProgress();
+            deviceDao.update(null, new UpdateWrapper<DeviceEntity>()
+                    .eq("id", device.getId())
+                    .set("ota_status", "downloading")
+                    .set("ota_progress", progress)
+                    .set("ota_updated_at", new Date()));
+            deviceOtaHistoryService.updateActive(device.getId(), "downloading", progress, null, null);
+        }
     }
 
     /**

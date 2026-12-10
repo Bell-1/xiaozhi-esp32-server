@@ -68,6 +68,27 @@ export default {
                 });
             }).send();
     },
+    // 一键生成音色试听
+    generateVoiceDemo(params, callback) {
+        RequestService.sendRequest()
+            .url(`${getServiceUrl()}/ttsVoice/preview`)
+            .method('POST')
+            .data(JSON.stringify({
+                ttsModelId: params.ttsModelId,
+                voiceCode: params.voiceCode,
+                voiceName: params.voiceName || ""
+            }))
+            .success((res) => {
+                RequestService.clearRequestTime()
+                callback(res.data);
+            })
+            .networkFail((err) => {
+                console.error('生成试听失败:', err);
+                RequestService.reAjaxFun(() => {
+                    this.generateVoiceDemo(params, callback);
+                });
+            }).send();
+    },
     // 音色修改
     updateVoice(params, callback) {
         RequestService.sendRequest()

@@ -5,6 +5,8 @@
       :src="audioUrl"
       @timeupdate="updateProgress"
       @loadedmetadata="updateDuration"
+      @ended="handleEnded"
+      @pause="handlePause"
       style="display: none"
     ></audio>
 
@@ -120,13 +122,40 @@ const volumeIconPath = computed(() => {
 })
 
 // 播放控制
+const playerId = `voice-preview-${Math.random().toString(36).slice(2)}`
+
+const handleExternalPlay = (event) => {
+  if (event.detail !== playerId && isPlaying.value) {
+    audioRef.value?.pause()
+    isPlaying.value = false
+  }
+}
+
 const togglePlay = () => {
+  if (!audioRef.value) return
   if (isPlaying.value) {
     audioRef.value.pause()
-  } else {
-    audioRef.value.play()
+    isPlaying.value = false
+    return
   }
-  isPlaying.value = !isPlaying.value
+  window.dispatchEvent(new CustomEvent('voice-preview-play', { detail: playerId }))
+  // 每次播放都从头开始，避免暂停后继续播放
+  audioRef.value.currentTime = 0
+  audioRef.value.play().then(() => {
+    isPlaying.value = true
+  }).catch(() => {
+    isPlaying.value = false
+  })
+}
+
+const handleEnded = () => {
+  isPlaying.value = false
+  currentTime.value = 0
+  progress.value = 0
+}
+
+const handlePause = () => {
+  isPlaying.value = false
 }
 
 const updateDuration = () => {
@@ -235,11 +264,16 @@ onMounted(() => {
   if (audioRef.value) {
     audioRef.value.volume = volume.value
   }
+  window.addEventListener('voice-preview-play', handleExternalPlay)
   window.addEventListener('resize', updateSliderPosition)
 })
 
 onUnmounted(() => {
+  window.removeEventListener('voice-preview-play', handleExternalPlay)
   window.removeEventListener('resize', updateSliderPosition)
+  if (audioRef.value) {
+    audioRef.value.pause()
+  }
 })
 </script>
 

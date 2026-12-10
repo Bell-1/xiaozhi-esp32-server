@@ -121,6 +121,18 @@ public class DeviceReportReqDTO implements Serializable {
     public static class OtaInfo {
         @Schema(description = "当前OTA标签")
         private String label;
+
+        @Schema(description = "升级状态 idle/pending/downloading/success/failed")
+        @JsonProperty("upgrade_status")
+        private String upgradeStatus;
+
+        @Schema(description = "升级进度 0-100")
+        @JsonProperty("upgrade_progress")
+        private Integer upgradeProgress;
+
+        @Schema(description = "升级失败原因")
+        @JsonProperty("upgrade_error")
+        private String upgradeError;
     }
 
     @Getter

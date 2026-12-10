@@ -1,0 +1,26 @@
+-- 提醒/闹钟统一存储（语音端与家长端共用）
+CREATE TABLE IF NOT EXISTS `app_reminder` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `tenant_id` bigint NOT NULL DEFAULT 1 COMMENT '租户ID',
+  `family_id` bigint DEFAULT NULL COMMENT '所属家庭，语音创建时可能为空',
+  `device_id` varchar(32) NOT NULL COMMENT '设备MAC',
+  `creator_user_id` bigint DEFAULT NULL COMMENT '家长端创建人',
+  `source` varchar(16) NOT NULL DEFAULT 'voice' COMMENT 'voice/app',
+  `kind` varchar(16) NOT NULL DEFAULT 'reminder' COMMENT 'reminder/alarm',
+  `content` varchar(255) NOT NULL COMMENT '提醒内容',
+  `due_at` datetime NOT NULL COMMENT '触发时间',
+  `repeat_type` varchar(16) NOT NULL DEFAULT 'none' COMMENT 'none/daily/weekly',
+  `repeat_weekday` tinyint DEFAULT NULL COMMENT '每周重复的星期(0-6)',
+  `enabled` tinyint NOT NULL DEFAULT 1 COMMENT '是否启用',
+  `missed` tinyint NOT NULL DEFAULT 0 COMMENT '是否已错过',
+  `claimed_until` datetime DEFAULT NULL COMMENT '认领保护期，防止重复播报',
+  `claim_token` varchar(64) DEFAULT NULL COMMENT '认领令牌',
+  `last_fired_at` datetime DEFAULT NULL COMMENT '最后一次触发时间',
+  `external_id` varchar(64) DEFAULT NULL COMMENT '外部ID，用于历史JSON迁移去重',
+  `create_date` datetime DEFAULT NULL,
+  `update_date` datetime DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_tenant_external` (`tenant_id`, `external_id`),
+  KEY `idx_due` (`enabled`, `due_at`),
+  KEY `idx_tenant_device` (`tenant_id`, `device_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='提醒与闹钟';

@@ -84,6 +84,13 @@ const routes = [
     }
   },
   {
+    path: '/voice-management',
+    name: 'VoiceManagement',
+    component: function () {
+      return import('../views/VoiceManagement.vue')
+    }
+  },
+  {
     path: '/knowledge-base-management',
     name: 'KnowledgeBaseManagement',
     component: function () {

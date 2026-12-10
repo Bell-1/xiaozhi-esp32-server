@@ -6,6 +6,7 @@ import re
 import uuid
 import time
 import queue
+import random
 import asyncio
 import threading
 import traceback
@@ -160,10 +161,33 @@ class ConnectionHandler:
         self.asr_audio_queue = queue.Queue()
         self.current_speaker = None  # 当前说话人展示名
         self.introduced_speakers = set()  # 已"首次引入"的说话人，控制只在首轮带名字
-        self.system_introduced_speakers = set()  # 已在 system 注入过身份的说话人，控制 system 身份只首轮出现
+        # 最近一次成功识别的说话人：短句或噪声导致本轮声纹失败时沿用，避免“我是谁”答不出来
+        self.last_known_speaker = None
+        self.last_known_speaker_time = 0.0
+        self.speaker_memory_seconds = float(self.config.get("speaker_memory_seconds", 120))
 
         # llm相关变量
         self.dialogue = Dialogue()
+        # 主动环境观察：最近一次摄像头画面描述
+        self.vision_context = ""
+        self._vision_task = None
+        # TTS 风格覆盖（如讲故事时降速、切换情绪），由插件设置，新一轮对话开始时清空
+        self.tts_style = None
+        # 情感感知：本轮用户情绪标签、提示词片段、TTS 语气偏置、ASR 返回的语音情绪
+        self.user_emotion = None
+        self.user_emotion_hint = ""
+        self.reply_emotion_bias = None
+        self.asr_emotion = None
+
+        # 自然对话：沉默主动接话、打断衔接
+        self._followup_task = None
+        self._followup_used = False
+        self._last_reply_chars = 0
+        self._spoken_text = {}  # sentence_id -> 已送到设备的文本
+        self.interrupted_reply = None  # 上一轮被打断时的播报进度
+        self._sleep_face_sent = False  # 休眠表情只发一次
+        self._alarm_ring_task = None  # 闹钟/提醒循环铃声任务
+        self._alarm_ring_stopped = False  # 用户打断后置为 True，阻止铃声续播
 
         # tts相关变量
         self.sentence_id = None
@@ -181,19 +205,28 @@ class ConnectionHandler:
         self.load_function_plugin = False
         self.intent_type = "nointent"
 
-        self.timeout_seconds = (
-                int(self.config.get("close_connection_no_voice_time", 120)) + 60
-        )  # 在原来第一道关闭的基础上加60秒，进行二道关闭
+        _close_no_voice = int(self.config.get("close_connection_no_voice_time", 30))
+        # <=0 表示不因长时间无语音断开连接，设备休眠时保持在线
+        self.timeout_seconds = 0 if _close_no_voice <= 0 else _close_no_voice + 60  # 在原来第一道关闭的基础上加60秒，进行二道关闭
         self.timeout_task = None
 
         # {"mcp":true} 表示启用MCP功能
         self.features = None
+        # 设备在 hello/features 中上报的实际可用情绪名集合，None 表示未上报
+        self.device_emotions = None
 
         # 标记连接是否来自MQTT
         self.conn_from_mqtt_gateway = False
 
         # 初始化提示词管理器
         self.prompt_manager = PromptManager(self.config, self.logger)
+
+        # 私有配置（角色/音色）热刷新：对话前按需拉取，切换后下次对话生效
+        self._private_config_last_refresh = 0.0
+        self._private_config_refresh_interval = float(
+            self.config.get("private_config_refresh_interval", 3)
+        )
+        self._refresh_lock = asyncio.Lock()
 
         # 初始化通话状态
         self.calling = False
@@ -248,6 +281,14 @@ class ConnectionHandler:
 
             # 在后台初始化配置和组件（完全不阻塞主循环）
             asyncio.create_task(self._background_initialize())
+
+            # 注册到服务器的在线连接表，供定时任务主动播报
+            if self.server and self.device_id:
+                try:
+                    self.server.register_handler(self.device_id, self)
+                except Exception:
+                    pass
+            asyncio.create_task(self._announce_missed_schedules())
 
             try:
                 async for message in self.websocket:
@@ -629,6 +670,9 @@ class ConnectionHandler:
                     f"快速初始化组件: prompt成功 {prompt[:50]}..."
                 )
 
+            # 用户自定义规则：以用户消息注入到每轮对话最前面
+            self._apply_user_rules(self.config.get("user_rules"))
+
             """初始化本地组件"""
             if self.vad is None:
                 self.vad = self._vad
@@ -653,11 +697,22 @@ class ConnectionHandler:
             """注入工具调用few-shot示例（仅function_call模式）"""
             self._inject_tool_call_fewshot()
 
+            # 预生成短唤醒应答（后台），让第一次唤醒也不用等长音频
+            from core.handle.helloHandle import ensure_short_wakeup_response
+            asyncio.run_coroutine_threadsafe(
+                ensure_short_wakeup_response(self), self.loop
+            )
+
         except Exception as e:
             self.logger.bind(tag=TAG).error(f"实例化组件失败: {e}")
 
-    def _init_prompt_enhancement(self):
+    def _apply_user_rules(self, rules):
+        """保存用户自定义对话规则，由 Dialogue 以用户消息注入对话最前面。"""
+        value = rules.strip() if isinstance(rules, str) else ""
+        self.dialogue.user_rules = value
+        self.config["user_rules"] = value if value else None
 
+    def _init_prompt_enhancement(self):
         # 更新上下文信息
         self.prompt_manager.update_context_info(self, self.client_ip)
         enhanced_prompt = self.prompt_manager.build_enhanced_prompt(
@@ -803,6 +858,7 @@ class ConnectionHandler:
             self.need_bind = False
             self.bind_completed_event.set()
             return
+        self._private_config_last_refresh = time.time()
         try:
             begin_time = time.time()
             private_config = await get_private_config_from_api(
@@ -905,6 +961,9 @@ class ConnectionHandler:
                 ] = expanded_functions
         if private_config.get("prompt", None) is not None:
             self.config["prompt"] = private_config["prompt"]
+        # 家长自定义唤醒词：覆盖平台默认列表，用于唤醒词识别与前缀去除
+        if private_config.get("wakeup_words", None) is not None:
+            self.config["wakeup_words"] = private_config["wakeup_words"]
         # 获取声纹信息
         if private_config.get("voiceprint", None) is not None:
             self.config["voiceprint"] = private_config["voiceprint"]
@@ -957,6 +1016,97 @@ class ConnectionHandler:
             self.intent = modules["intent"]
         if modules.get("memory", None) is not None:
             self.memory = modules["memory"]
+
+    async def refresh_private_config_if_stale(self):
+        """对话前按需刷新设备私有配置，使角色提示词/音色切换在下次对话生效。"""
+        if not self.read_config_from_api:
+            return
+        now = time.time()
+        if now - self._private_config_last_refresh < self._private_config_refresh_interval:
+            return
+        if self._refresh_lock.locked():
+            return
+        async with self._refresh_lock:
+            self._private_config_last_refresh = time.time()
+            try:
+                private_config = await get_private_config_from_api(
+                    self.config,
+                    self.headers.get("device-id"),
+                    self.headers.get("client-id", self.headers.get("device-id")),
+                )
+                await self._apply_refreshed_private_config(private_config)
+            except Exception as e:
+                self.logger.bind(tag=TAG).warning(f"刷新差异化配置失败: {e}")
+
+    async def _apply_refreshed_private_config(self, private_config):
+        """只应用角色提示词与 TTS 相关变更，避免重建 LLM/ASR 等组件。"""
+        private_config["delete_audio"] = bool(self.config.get("delete_audio", True))
+        private_config["tts_timeout"] = self.config.get("tts_timeout", 15)
+
+        prompt_changed = (
+            private_config.get("prompt") is not None
+            and private_config["prompt"] != self.config.get("prompt")
+        )
+        if prompt_changed:
+            self.config["prompt"] = private_config["prompt"]
+
+        rules_changed = private_config.get("user_rules") != self.config.get("user_rules")
+        if rules_changed:
+            self._apply_user_rules(private_config.get("user_rules"))
+
+        wakeup_changed = (
+            private_config.get("wakeup_words") is not None
+            and private_config["wakeup_words"] != self.config.get("wakeup_words")
+        )
+        if wakeup_changed:
+            self.config["wakeup_words"] = private_config["wakeup_words"]
+            self.logger.bind(tag=TAG).info("已应用唤醒词变更，下次对话生效")
+
+        tts_changed = False
+        if private_config.get("TTS") is not None:
+            new_tts = private_config["TTS"]
+            new_tts_module = private_config.get("selected_module", {}).get("TTS")
+            if (
+                new_tts != self.config.get("TTS")
+                or new_tts_module != self.config["selected_module"].get("TTS")
+            ):
+                self.config["TTS"] = new_tts
+                if new_tts_module is not None:
+                    self.config["selected_module"]["TTS"] = new_tts_module
+                tts_changed = True
+
+        if prompt_changed:
+            self._init_prompt_enhancement()
+            self.logger.bind(tag=TAG).info("已应用角色提示词变更，下次回复生效")
+
+        if tts_changed:
+            await self._rebuild_tts()
+
+    async def _rebuild_tts(self):
+        """音色或 TTS 模型变更后重建 TTS 实例，并安全退出旧实例线程。"""
+        old_tts = self.tts
+        try:
+            new_tts = await self.loop.run_in_executor(None, self._initialize_tts)
+        except Exception as e:
+            self.logger.bind(tag=TAG).error(f"重建TTS失败: {e}")
+            return
+        if new_tts is None:
+            return
+        self.tts = new_tts
+        try:
+            await new_tts.open_audio_channels(self)
+        except Exception as e:
+            self.logger.bind(tag=TAG).error(f"打开新TTS通道失败: {e}")
+        if old_tts is not None and old_tts is not new_tts:
+            try:
+                old_tts._stop_event.set()
+            except Exception:
+                pass
+            try:
+                await old_tts.close()
+            except Exception as e:
+                self.logger.bind(tag=TAG).warning(f"关闭旧TTS实例失败: {e}")
+        self.logger.bind(tag=TAG).info("已应用音色/TTS模型变更，TTS实例已重建")
 
     def _initialize_memory(self):
         if self.memory is None:
@@ -1048,22 +1198,414 @@ class ConnectionHandler:
         # 异步初始化工具处理器
         if hasattr(self, "loop") and self.loop:
             asyncio.run_coroutine_threadsafe(self.func_handler._initialize(), self.loop)
+            # 启动主动环境观察（设备带摄像头时才生效）
+            asyncio.run_coroutine_threadsafe(self._start_vision_observer(), self.loop)
 
     def change_system_prompt(self, prompt):
         self.prompt = prompt
         # 更新系统prompt至上下文
         self.dialogue.update_system_message(self.prompt)
 
+    async def _start_vision_observer(self):
+        """会话建立后启动主动环境观察任务"""
+        try:
+            # 等待设备端MCP握手完成
+            for _ in range(30):
+                if getattr(self, "mcp_client", None) and getattr(
+                    self.mcp_client, "ready", False
+                ):
+                    break
+                await asyncio.sleep(1)
+            else:
+                return
+            if not self.func_handler or not self.func_handler.has_tool(
+                "self_camera_take_photo"
+            ):
+                return
+            if self._vision_task and not self._vision_task.done():
+                return
+            self._vision_task = asyncio.create_task(self._vision_observer_loop())
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            self.logger.bind(tag=TAG).warning(f"启动环境观察失败: {e}")
+
+    async def _vision_observer_loop(self):
+        """定期主动拍照，把画面描述提供给LLM"""
+        vision_cfg = self.config.get("vision") or {}
+        try:
+            interval = int(vision_cfg.get("observe_interval", 300))
+        except (TypeError, ValueError):
+            interval = 300
+        if interval <= 0:
+            return
+        # 稍等片刻，避免和设备首轮交互抢占资源
+        await asyncio.sleep(10)
+        while True:
+            try:
+                await self._capture_environment()
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                self.logger.bind(tag=TAG).warning(f"环境观察失败: {e}")
+            await asyncio.sleep(interval)
+
+    async def _capture_environment(self):
+        """调用设备摄像头拍照并缓存画面描述"""
+        if not self.func_handler or self.client_is_speaking:
+            return
+        if not self.func_handler.has_tool("self_camera_take_photo"):
+            return
+        result = await self.func_handler.tool_manager.execute_tool(
+            "self_camera_take_photo",
+            {
+                "question": "用简短的一两句话描述当前画面：有几个人、在什么环境、有哪些明显物品。不要猜测身份。"
+            },
+        )
+        text = ""
+        if result:
+            text = (
+                getattr(result, "result", None)
+                or getattr(result, "response", None)
+                or ""
+            ).strip()
+        # 过滤设备返回的错误信息
+        if (
+            not text
+            or "Failed" in text
+            or "error" in text.lower()
+            or "错误" in text
+        ):
+            return
+        self.vision_context = text[:500]
+        self.logger.bind(tag=TAG).info(f"环境观察: {self.vision_context}")
+
+    def _perceive_user_emotion(self, query):
+        """感知本轮用户情绪：优先用 ASR 语音情绪，其次用文本线索。
+
+        只做轻量规则判断，不额外调用大模型，避免拖慢首字延迟。
+        """
+        self.user_emotion = None
+        self.user_emotion_hint = ""
+        self.reply_emotion_bias = None
+
+        if not query or not self.config.get("enable_emotion_perception", True):
+            self.asr_emotion = None
+            return
+
+        label = None
+        # 1) 语音情绪（FunASR/SenseVoice 等支持时才有）
+        asr_emotion = self.asr_emotion
+        self.asr_emotion = None
+        if asr_emotion:
+            label = textUtils.emotion_label_from_asr(asr_emotion)
+
+        # 2) 文本情绪线索
+        if not label:
+            label = textUtils.detect_user_emotion(query)
+
+        label, hint, bias = textUtils.get_user_emotion_profile(label)
+        self.user_emotion = label
+        self.user_emotion_hint = hint
+        self.reply_emotion_bias = bias
+        if hint:
+            self.logger.bind(tag=TAG).info(f"感知用户情绪: {label}")
+
+    def cancel_silence_followup(self):
+        """取消等待中的沉默接话任务（用户开口或开始新一轮时调用）"""
+        task = self._followup_task
+        self._followup_task = None
+        if task is not None and not task.done():
+            task.cancel()
+
+    def _schedule_silence_followup(self, sentence_id):
+        """一轮回答结束后，若用户长时间沉默，主动说一句很短的轻量回应。
+
+        每轮最多一次；用户继续沉默就交给原有的静默休眠逻辑，不反复追问。
+        """
+        if not self.config.get("enable_silence_followup", True):
+            return
+        if self._followup_used or self.calling or self.need_bind:
+            return
+        # 讲故事等长内容播放后不打断氛围
+        if self.tts_style:
+            return
+        if self._last_reply_chars <= 0 or self.loop is None:
+            return
+        try:
+            self.cancel_silence_followup()
+            self._followup_task = asyncio.run_coroutine_threadsafe(
+                self._silence_followup_watch(sentence_id), self.loop
+            )
+        except Exception as e:
+            self.logger.bind(tag=TAG).warning(f"启动沉默接话任务失败: {e}")
+
+    async def _silence_followup_watch(self, sentence_id):
+        try:
+            # 先等本轮语音播放完，避免在说话过程中插嘴
+            playback_deadline = time.time() + 30
+            while self.client_is_speaking:
+                if not self._followup_still_valid(sentence_id):
+                    return
+                if time.time() > playback_deadline:
+                    return
+                await asyncio.sleep(0.2)
+
+            delay = float(self.config.get("silence_followup_delay", 3.0))
+            delay = min(4.0, max(2.5, delay))
+            baseline = self.last_activity_time
+            end_at = time.time() + delay
+            while time.time() < end_at:
+                await asyncio.sleep(0.2)
+                if not self._followup_still_valid(sentence_id):
+                    return
+                # 用户开口或进入新一轮，立即让出
+                if self.last_activity_time != baseline or self.client_is_speaking:
+                    return
+
+            if not self._followup_still_valid(sentence_id):
+                return
+            self._followup_used = True
+            await self._speak_followup(self._pick_followup_text())
+        except asyncio.CancelledError:
+            return
+        except Exception as e:
+            self.logger.bind(tag=TAG).warning(f"沉默接话失败: {e}")
+
+    def _followup_still_valid(self, sentence_id):
+        return (
+            not self.stop_event.is_set()
+            and not self.close_after_chat
+            and not self.need_bind
+            and not self.calling
+            and not self.client_abort
+            and self.sentence_id == sentence_id
+        )
+
+    def _pick_followup_text(self):
+        if self.user_emotion in ("sad", "scared", "sick", "tired", "angry"):
+            return "我在呢，慢慢说～"
+        last_text = ""
+        for msg in reversed(self.dialogue.dialogue):
+            if msg.role == "assistant" and msg.content:
+                last_text = msg.content
+                break
+        if last_text.rstrip().endswith(("？", "?")):
+            return "在想呢？不着急～"
+        return random.choice(("嗯？我在听～", "然后呢？", "我在呢～", "慢慢想，我等你。"))
+
+    async def play_proactive_text(self, text, add_to_dialogue=True):
+        """主动播报一段话（沉默接话、定时提醒等），不经过大模型。"""
+        if not self.websocket or not text or not self.tts:
+            return False
+        from core.handle.sendAudioHandle import send_tts_message
+
+        sentence_id = str(uuid.uuid4().hex)
+        self.sentence_id = sentence_id
+        await send_tts_message(self, "start")
+        self.client_is_speaking = True
+        self.tts.store_tts_text(sentence_id, text)
+        if add_to_dialogue:
+            self.dialogue.put(Message(role="assistant", content=text))
+        self.tts.tts_text_queue.put(
+            TTSMessageDTO(
+                sentence_id=sentence_id,
+                sentence_type=SentenceType.FIRST,
+                content_type=ContentType.ACTION,
+            )
+        )
+        self.tts.tts_one_sentence(self, ContentType.TEXT, content_detail=text)
+        self.tts.tts_text_queue.put(
+            TTSMessageDTO(
+                sentence_id=sentence_id,
+                sentence_type=SentenceType.LAST,
+                content_type=ContentType.ACTION,
+            )
+        )
+        return True
+
+    async def _speak_followup(self, text):
+        """用 TTS 直接播一句很短的话，不额外调用大模型"""
+        self.logger.bind(tag=TAG).info(f"用户沉默，主动接话: {text}")
+        await self.play_proactive_text(text)
+
+    def stop_alarm_ring(self):
+        """用户打断/休眠时立即停止循环铃声。"""
+        self._alarm_ring_stopped = True
+        if self._alarm_ring_task and not self._alarm_ring_task.done():
+            self._alarm_ring_task.cancel()
+
+    async def _play_ring_segment(self, packets, sentence_id, text):
+        """把一段预编码好的铃声加入发送队列。"""
+        from core.handle.sendAudioHandle import send_tts_message
+
+        await send_tts_message(self, "start")
+        self.sentence_id = sentence_id
+        self.client_is_speaking = True
+        first = True
+        for packet in packets:
+            sentence_type = SentenceType.FIRST if first else SentenceType.MIDDLE
+            self.tts.tts_audio_queue.put(
+                (sentence_type, packet, text if first else None, sentence_id)
+            )
+            first = False
+        self.tts.tts_audio_queue.put((SentenceType.LAST, [], None, sentence_id))
+
+    async def _alarm_ring_loop(self, packets, text):
+        """循环播放铃声，直到用户打断或超时。"""
+        max_seconds = float(self.config.get("alarm_ring_max_seconds", 300))
+        deadline = time.time() + max_seconds
+        try:
+            while time.time() < deadline:
+                if (
+                    self.client_abort
+                    or self._alarm_ring_stopped
+                    or self.close_after_chat
+                    or not self.websocket
+                ):
+                    return
+                # 先等上一段播报/铃声结束
+                while self.client_is_speaking:
+                    if self.client_abort or self._alarm_ring_stopped or not self.websocket:
+                        return
+                    await asyncio.sleep(0.2)
+                if self.client_abort or self._alarm_ring_stopped:
+                    return
+                await self._play_ring_segment(
+                    packets, str(uuid.uuid4().hex), text
+                )
+                while self.client_is_speaking:
+                    if self.client_abort or self._alarm_ring_stopped or not self.websocket:
+                        return
+                    await asyncio.sleep(0.2)
+                await asyncio.sleep(0.3)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            self.logger.bind(tag=TAG).warning(f"铃声循环播放失败: {e}")
+
+    async def play_schedule_ring(self, task):
+        """定时提醒/闹钟：先播报内容，再循环播放铃声直到被打断。"""
+        from core.utils import scheduled_tasks as st
+        from core.utils.util import audio_to_data
+
+        text = st.build_announcement(task)
+        if not await self.play_proactive_text(text):
+            return False
+
+        if not self.config.get("alarm_ring_enabled", True):
+            return True
+        ring_file = self.config.get(
+            "alarm_ring_file", "config/assets/alarm_ring.wav"
+        )
+        try:
+            packets = await audio_to_data(ring_file, use_cache=True)
+        except Exception as e:
+            self.logger.bind(tag=TAG).warning(f"加载铃声失败: {e}")
+            return True
+        if not packets:
+            return True
+
+        if self._alarm_ring_task and not self._alarm_ring_task.done():
+            self._alarm_ring_task.cancel()
+        self._alarm_ring_stopped = False
+        self._alarm_ring_task = asyncio.create_task(
+            self._alarm_ring_loop(packets, text)
+        )
+        return True
+
+    async def _announce_missed_schedules(self):
+        """连接建立后，补播离线期间错过的提醒。"""
+        # 等 TTS 初始化完成，最多 10 秒
+        for _ in range(20):
+            if self.tts:
+                break
+            await asyncio.sleep(0.5)
+        await asyncio.sleep(1.5)
+        try:
+            if not self.device_id or not self.websocket or not self.tts:
+                return
+            from core.utils import scheduled_tasks as st
+
+            now = time.time()
+            announced = 0
+            for task in st.fetch_due(now, device_id=self.device_id, limit=3):
+                while self.client_is_speaking:
+                    await asyncio.sleep(0.3)
+                text = st.build_announcement(task)
+                if await self.play_proactive_text(text):
+                    st.complete_task(task["id"], time.time())
+                    announced += 1
+                else:
+                    st.release_task(task["id"], missed=True)
+            if announced:
+                self.logger.bind(tag=TAG).info(f"补播了{announced}个错过的提醒")
+        except Exception as e:
+            self.logger.bind(tag=TAG).warning(f"补播提醒失败: {e}")
+
+    def _record_child_profile(self, query):
+        """记录本轮话题，返回可注入提示词的偏好片段。"""
+        if not self.device_id or not query:
+            return ""
+        try:
+            from core.utils.child_profile import record_turn
+
+            return record_turn(self.device_id, query)
+        except Exception as e:
+            self.logger.bind(tag=TAG).warning(f"更新孩子档案失败: {e}")
+            return ""
+
+    def _last_assistant_content(self):
+        for msg in reversed(self.dialogue.dialogue):
+            if msg.role == "assistant" and msg.content:
+                return msg.content
+        return ""
+
+    def _take_interrupt_hint(self):
+        """取出上一轮被打断时的播报进度，生成一次性衔接提示"""
+        info = self.interrupted_reply
+        self.interrupted_reply = None
+        if not info:
+            return None
+        spoken = (info.get("spoken") or "").strip()
+        full = (info.get("full") or "").strip()
+        if not spoken and not full:
+            return None
+        parts = ["你刚才的回答被用户打断了。"]
+        if spoken:
+            parts.append(f"你已经说出的部分：{spoken}")
+        if full:
+            parts.append(f"你原本还准备说：{full}")
+        parts.append(
+            "请顺着用户的新话自然回应，不要重复已经说过的内容，"
+            "也不用把没说完的部分机械补完。"
+        )
+        return "\n".join(parts)
+
     def chat(self, query, depth=0, speaker=None):
         # speaker: 本轮声纹身份快照，随工具调用下传
         # 保存当前任务的sentence_id到局部变量，避免被新任务覆盖
         current_sentence_id = None
+        interrupt_hint = None
+        child_profile_hint = None
 
         if query is not None:
             self.logger.bind(tag=TAG).info(f"大模型收到用户消息: {query}")
 
         # 为最顶层时新建会话ID和发送FIRST请求
         if depth == 0:
+            # 新一轮对话，清掉上一轮（如讲故事）设置的 TTS 风格
+            self.tts_style = None
+            # 用户已经开口，取消等待中的沉默接话
+            self.cancel_silence_followup()
+            self._followup_used = False
+            self._spoken_text = {}
+            # 上一轮被打断时，给模型一次衔接提示
+            interrupt_hint = self._take_interrupt_hint()
+            # 更新并读取孩子的长期偏好档案
+            child_profile_hint = self._record_child_profile(query)
+            # 感知本轮用户情绪，用于提示词与 TTS 语气
+            self._perceive_user_emotion(query)
             current_sentence_id = str(uuid.uuid4().hex)
             self.sentence_id = current_sentence_id  # 更新共享属性
             self.dialogue.put(Message(role="user", content=query))
@@ -1121,32 +1663,48 @@ class ConnectionHandler:
                 )
                 memory_str = future.result()
 
-            # 仅在该说话人首次出现时把身份注入 system，之后靠对话历史首轮保留，
-            # 避免每轮在 system 重复出现名字诱导模型反复称呼
-            speaker_for_system = None
+            # 每轮都注入当前说话人身份，保证多轮之后“我是谁”这类问题仍能正确回答
             # 展示名只取本轮数据（声纹快照 → query JSON），不读并发下会被覆盖的连接态
             cs = ""
+            query_text = ""
             if speaker is not None:
                 cs = (speaker.name or "").strip()
-            if not cs and depth == 0 and query:
+            if depth == 0 and query:
                 q = query.strip()
+                query_text = q
                 if q.startswith("{") and q.endswith("}"):
                     try:
                         parsed = json.loads(q)
                         if isinstance(parsed, dict):
-                            cs = str(parsed.get("speaker") or "").strip()
+                            if not cs:
+                                cs = str(parsed.get("speaker") or "").strip()
+                            if isinstance(parsed.get("content"), str):
+                                query_text = parsed["content"]
                     except (json.JSONDecodeError, TypeError, ValueError):
                         pass
-            if cs and cs != UNKNOWN_SPEAKER_NAME and cs not in self.system_introduced_speakers:
-                self.system_introduced_speakers.add(cs)
-                speaker_for_system = cs
+            speaker_inferred = False
+            if (not cs or cs == UNKNOWN_SPEAKER_NAME) and depth == 0:
+                # 短句（“我是谁”“猜猜我是谁”）或噪声下声纹可能识别失败，沿用最近一次成功识别；
+                # 长语音仍识别失败通常说明是未录入的人，此时不兜底，避免乱认。
+                identity_question = any(
+                    kw in query_text
+                    for kw in ("我是谁", "猜猜我是谁", "知道我是谁", "听出我是")
+                )
+                if len(query_text.strip()) <= 12 or identity_question:
+                    last_name = self.last_known_speaker
+                    if last_name and (time.time() - self.last_known_speaker_time) <= self.speaker_memory_seconds:
+                        cs = last_name
+                        speaker_inferred = True
+            speaker_for_system = cs or None
 
             if self.intent_type == "function_call" and functions is not None:
                 # 使用支持functions的streaming接口
                 llm_responses = self.llm.response_with_functions(
                     self.session_id,
                     self.dialogue.get_llm_dialogue_with_memory(
-                        memory_str, self.config.get("voiceprint", {}), speaker_for_system
+                        memory_str, self.config.get("voiceprint", {}), speaker_for_system,
+                        self.vision_context, self.user_emotion_hint, interrupt_hint,
+                        child_profile_hint, speaker_inferred=speaker_inferred,
                     ),
                     functions=functions,
                 )
@@ -1154,7 +1712,9 @@ class ConnectionHandler:
                 llm_responses = self.llm.response(
                     self.session_id,
                     self.dialogue.get_llm_dialogue_with_memory(
-                        memory_str, self.config.get("voiceprint", {}), speaker_for_system
+                        memory_str, self.config.get("voiceprint", {}), speaker_for_system,
+                        self.vision_context, self.user_emotion_hint, interrupt_hint,
+                        child_profile_hint, speaker_inferred=speaker_inferred,
                     ),
                 )
         except Exception as e:
@@ -1322,6 +1882,10 @@ class ConnectionHandler:
                                     content_type=ContentType.ACTION,
                                 )
                             )
+                            self._last_reply_chars = len(
+                                self._last_assistant_content()
+                            )
+                            self._schedule_silence_followup(current_sentence_id)
                         return
 
                     tool_calls_list = real_tool_calls
@@ -1400,6 +1964,8 @@ class ConnectionHandler:
                     content_type=ContentType.ACTION,
                 )
             )
+            self._last_reply_chars = len(self._last_assistant_content())
+            self._schedule_silence_followup(current_sentence_id)
             # 使用lambda延迟计算，只有在DEBUG级别时才执行get_llm_dialogue()
             self.logger.bind(tag=TAG).debug(
                 lambda: json.dumps(
@@ -1555,9 +2121,41 @@ class ConnectionHandler:
         self.client_is_speaking = False
         self.logger.bind(tag=TAG).debug(f"清除服务端讲话状态")
 
+    async def _ensure_sleep_face(self):
+        """所有进入休眠/关闭的路径，都先把设备表情切到睡眠状态。"""
+        if self._sleep_face_sent:
+            return
+        self._sleep_face_sent = True
+        try:
+            if not self.websocket:
+                return
+            await textUtils.get_emotion(
+                self, self.config.get("sleep_emotion", "😴")
+            )
+            # 给设备留一点渲染表情的时间
+            await asyncio.sleep(0.12)
+        except Exception as e:
+            self.logger.bind(tag=TAG).warning(f"发送休眠表情失败: {e}")
+
     async def close(self, ws=None):
         """资源清理方法"""
         try:
+            # 休眠前先切表情，覆盖主动退出、静默休眠、超时等所有关闭路径
+            await self._ensure_sleep_face()
+
+            # 取消等待中的沉默接话任务
+            self.cancel_silence_followup()
+
+            # 停止循环铃声
+            self.stop_alarm_ring()
+
+            # 从在线连接表移除
+            if self.server and self.device_id:
+                try:
+                    self.server.unregister_handler(self.device_id, self)
+                except Exception:
+                    pass
+
             # 清理 VAD 连接资源
             if (
                     hasattr(self, "vad")
@@ -1576,6 +2174,10 @@ class ConnectionHandler:
             # 清理音频缓冲区
             if hasattr(self, "audio_buffer"):
                 self.audio_buffer.clear()
+
+            # 取消环境观察任务
+            if getattr(self, "_vision_task", None) and not self._vision_task.done():
+                self._vision_task.cancel()
 
             # 取消超时任务
             if self.timeout_task and not self.timeout_task.done():
@@ -1741,9 +2343,17 @@ class ConnectionHandler:
                     last_activity_time = self.first_activity_time
 
                 # 检查是否超时（只有在时间戳已初始化的情况下）
-                if last_activity_time > 0.0:
+                if self.timeout_seconds > 0 and last_activity_time > 0.0:
                     current_time = time.time() * 1000
                     if current_time - last_activity_time > self.timeout_seconds * 1000:
+                        # 还有未触发的提醒/闹钟时保持连接
+                        try:
+                            from core.utils import scheduled_tasks as st
+                            if st.has_pending(self.device_id):
+                                await asyncio.sleep(10)
+                                continue
+                        except Exception:
+                            pass
                         if not self.stop_event.is_set():
                             self.logger.bind(tag=TAG).info("连接超时，准备关闭")
                             # 设置停止事件，防止重复处理

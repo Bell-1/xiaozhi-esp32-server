@@ -105,6 +105,13 @@ public class RedisKeys {
     }
 
     /**
+     * 设备在线状态Key（语音服务心跳写入，带过期时间）
+     */
+    public static String getDeviceOnlineKey(String macAddress) {
+        return "device:online:" + macAddress;
+    }
+
+    /**
      * 获取字典数据的缓存key
      */
     public static String getDictDataByTypeKey(String dictType) {

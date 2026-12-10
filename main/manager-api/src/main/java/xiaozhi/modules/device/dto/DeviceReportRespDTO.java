@@ -26,6 +26,18 @@ public class DeviceReportRespDTO {
     @Schema(description = "MQTT Gateway配置")
     private MQTT mqtt;
 
+    @Schema(description = "自定义唤醒词配置")
+    private Wakeup wakeup;
+
+    @Getter
+    @Setter
+    public static class Wakeup {
+        @Schema(description = "唤醒词展示文本")
+        private String word;
+        @Schema(description = "MultiNet 拼音命令词")
+        private String command;
+    }
+
     @Getter
     @Setter
     public static class Firmware {

@@ -21,6 +21,12 @@ async def sendAudioMessage(conn: "ConnectionHandler", sentenceType, audios, text
     if sentence_id is not None and sentence_id != conn.sentence_id:
         return
 
+    # 记录本轮已经送到设备的文本，供打断时判断"说到哪了"
+    if text and sentence_id is not None and sentence_id == conn.sentence_id:
+        spoken_map = getattr(conn, "_spoken_text", None)
+        if spoken_map is not None:
+            spoken_map[sentence_id] = spoken_map.get(sentence_id, "") + text
+
     if conn.tts.tts_audio_first_sentence:
         conn.logger.bind(tag=TAG).info(f"发送第一段语音: {text}")
         conn.tts.tts_audio_first_sentence = False

@@ -15,6 +15,11 @@
         </el-tooltip>
       </div>
     </div>
+    <div class="device-id-row">
+      <span class="device-id-label">ID：</span>
+      <span class="device-id-text" title="点击复制 ID" @click.stop="copyAgentId">{{ device.agentId }}</span>
+      <i class="el-icon-document-copy device-id-copy" title="复制 ID" @click.stop="copyAgentId"></i>
+    </div>
     <div class="device-name">
       {{ $t('home.languageModel') }}：{{ device.llmModelName }}
     </div>
@@ -112,6 +117,32 @@ export default {
         return
       }
       this.$emit('chat-history', { agentId: this.device.agentId, agentName: this.device.agentName })
+    },
+    copyAgentId() {
+      const id = this.device.agentId
+      if (!id) return
+      const done = () => this.$message.success(this.$t('common.copySuccess'))
+      const fail = () => this.$message.error(this.$t('common.copyFailed'))
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(id).then(done).catch(() => this.fallbackCopy(id, done, fail))
+      } else {
+        this.fallbackCopy(id, done, fail)
+      }
+    },
+    fallbackCopy(text, done, fail) {
+      try {
+        const textarea = document.createElement('textarea')
+        textarea.value = text
+        textarea.style.position = 'fixed'
+        textarea.style.opacity = '0'
+        document.body.appendChild(textarea)
+        textarea.select()
+        const ok = document.execCommand('copy')
+        document.body.removeChild(textarea)
+        ok ? done() : fail()
+      } catch (e) {
+        fail()
+      }
     }
   },
 }
@@ -132,6 +163,40 @@ export default {
     text-overflow: ellipsis;
     white-space: nowrap;
     overflow: hidden;
+  }
+}
+
+.device-id-row {
+  display: flex;
+  align-items: center;
+  margin-top: 6px;
+  font-size: 11px;
+  color: #3d4566;
+  text-align: left;
+  overflow: hidden;
+
+  .device-id-label {
+    flex-shrink: 0;
+    color: #979db1;
+  }
+
+  .device-id-text {
+    flex: 1;
+    min-width: 0;
+    font-family: ui-monospace, Menlo, monospace;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: #3d4566;
+    cursor: pointer;
+  }
+
+  .device-id-copy {
+    flex-shrink: 0;
+    margin-left: 6px;
+    color: #5778ff;
+    cursor: pointer;
+    font-size: 13px;
   }
 }
 

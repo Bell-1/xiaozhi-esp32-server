@@ -21,6 +21,7 @@ import org.springframework.stereotype.Component;
 
 import jakarta.annotation.Resource;
 import xiaozhi.common.exception.ErrorCode;
+import xiaozhi.common.tenant.TenantContext;
 import xiaozhi.common.user.UserDetail;
 import xiaozhi.common.utils.ConvertUtils;
 import xiaozhi.common.utils.MessageUtils;
@@ -85,6 +86,9 @@ public class Oauth2Realm extends AuthorizingRealm {
 
         // 查询用户信息
         SysUserEntity userEntity = shiroService.getUser(tokenEntity.getUserId());
+
+        // 设置当前请求租户，后续 MyBatis-Plus 自动按租户过滤
+        TenantContext.setTenantId(userEntity.getTenantId());
 
         // 转换成UserDetail对象
         UserDetail userDetail = ConvertUtils.sourceToTarget(userEntity, UserDetail.class);

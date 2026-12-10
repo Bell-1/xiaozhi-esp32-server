@@ -17,7 +17,7 @@ from core.providers.asr.dto.dto import InterfaceType
 from core.handle.receiveAudioHandle import startToChat
 from core.handle.reportHandle import enqueue_asr_report
 from core.utils.util import remove_punctuation_and_length
-from core.utils.voiceprint_provider import SpeakerIdentification
+from core.utils.voiceprint_provider import SpeakerIdentification, UNKNOWN_SPEAKER_NAME
 from core.handle.receiveAudioHandle import handleAudioMessage
 from typing import Optional, Tuple, List, NamedTuple, TYPE_CHECKING
 
@@ -124,7 +124,10 @@ class ASRProviderBase(ABC):
             if isinstance(voiceprint_result, Exception):
                 logger.bind(tag=TAG).error(f"声纹识别失败: {voiceprint_result}")
             elif voiceprint_result is not None:
-                speaker_name = voiceprint_result.name or ""
+                # “未知说话人”只是占位名，不能当成真实身份写进对话历史
+                name = (voiceprint_result.name or "").strip()
+                if name and name != UNKNOWN_SPEAKER_NAME:
+                    speaker_name = name
 
             # 判断 ASR 结果类型
             if isinstance(raw_text, dict):

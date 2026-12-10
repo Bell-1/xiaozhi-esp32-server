@@ -86,15 +86,42 @@
             :placeholder="$t('templateQuickConfig.agentSettings.agentNamePlaceholder')"
           />
         </el-form-item>
-        <el-form-item :label="$t('templateQuickConfig.agentSettings.systemPrompt')" prop="systemPrompt">
+        <el-form-item :label="$t('agentTemplateManagement.systemPrompt')" prop="systemPrompt">
           <el-input
             v-model="form.systemPrompt"
             type="textarea"
             :placeholder="$t('templateQuickConfig.agentSettings.systemPromptPlaceholder')"
             show-word-limit
-            maxlength="2000"
+            maxlength="10000"
             :autosize="{ minRows: 16 }"
           />
+        </el-form-item>
+        <el-form-item :label="$t('agentTemplateManagement.voice')">
+          <div class="voice-select-row">
+            <el-select
+              v-model="form.ttsVoiceId"
+              clearable
+              class="voice-select"
+              :placeholder="$t('agentTemplateManagement.noVoice')"
+              @change="handleVoiceChange"
+            >
+              <el-option :label="$t('agentTemplateManagement.noVoice')" value="" />
+              <el-option
+                v-for="voice in voiceOptions"
+                :key="voice.id"
+                :label="voice.modelName ? voice.name + ' · ' + voice.modelName : voice.name"
+                :value="voice.id"
+              />
+            </el-select>
+            <el-button
+              size="small"
+              icon="el-icon-video-play"
+              :disabled="!selectedVoiceDemo"
+              @click="playVoicePreview"
+            >
+              {{ $t("ttsModel.preview") }}
+            </el-button>
+          </div>
         </el-form-item>
       </el-form>
     </CustomDialog>
@@ -107,6 +134,7 @@
 
 <script>
 import HeaderBar from "@/components/HeaderBar";
+import Api from "@/apis/api";
 import agentApi from "@/apis/module/agent";
 import VersionFooter from "@/components/VersionFooter.vue";
 import CustomButton from "@/components/CustomButton.vue";
@@ -153,9 +181,12 @@ export default {
         agentCode: "小智",
         agentName: "",
         systemPrompt: "",
+        ttsVoiceId: "",
         sort: 0,
         model: { ...DEFAULT_MODEL_CONFIG }
       },
+      voiceOptions: [],
+      previewAudio: null,
       formRules: {
         agentName: [
           { required: true, message: "请输入助手昵称", trigger: "blur" }
@@ -170,10 +201,22 @@ export default {
   created() {
     this.initTableColumns();
     this.loadTemplateList();
+    window.addEventListener("voice-preview-play", this.handleExternalVoicePlay);
+  },
+  beforeDestroy() {
+    window.removeEventListener("voice-preview-play", this.handleExternalVoicePlay);
+    if (this.previewAudio) {
+      this.previewAudio.pause();
+      this.previewAudio = null;
+    }
   },
   computed: {
     hasSelected() {
       return this.selectedTemplates.length > 0;
+    },
+    selectedVoiceDemo() {
+      const voice = this.voiceOptions.find(item => item.id === this.form.ttsVoiceId);
+      return voice ? voice.voiceDemo : "";
     }
   },
   methods: {
@@ -227,17 +270,79 @@ export default {
       this.currentPage = 1;
       this.loadTemplateList();
     },
-    showAddTemplateDialog() {
-      this.dialogTitle = this.$t("templateQuickConfig.addTemplate");
+    loadVoiceOptions() {
+      this.voiceOptions = [];
+      Api.model.getModelList({ modelType: "TTS", page: 0, limit: 1000 }, ({ data }) => {
+        if (!data || data.code !== 0) return;
+        const models = (data.data.list || []).filter(
+          model => model.isEnabled === 1 || model.isEnabled === true
+        );
+        models.forEach(model => {
+          Api.timbre.getVoiceList(
+            { ttsModelId: model.id, page: 1, limit: 10000, name: "" },
+            res => {
+              if (res && res.code === 0) {
+                (res.data.list || []).forEach(voice => {
+                  this.voiceOptions.push({
+                    id: voice.id,
+                    name: voice.name,
+                    modelName: model.modelName,
+                    voiceDemo: voice.voiceDemo || "",
+                    ttsModelId: model.id
+                  });
+                });
+              }
+            }
+          );
+        });
+      });
+    },
+    handleVoiceChange(voiceId) {
+      const voice = this.voiceOptions.find(item => item.id === voiceId);
+      if (voice && voice.ttsModelId) {
+        this.$set(this.form.model, "ttsModelId", voice.ttsModelId);
+      }
+    },
+    handleExternalVoicePlay(event) {
+      if (event.detail === "template-preview") {
+        return;
+      }
+      if (this.previewAudio) {
+        this.previewAudio.pause();
+        this.previewAudio = null;
+      }
+    },
+    playVoicePreview() {
+      const demo = this.selectedVoiceDemo;
+      if (!demo) {
+        this.$message.warning(this.$t("roleConfig.noPreviewAudio"));
+        return;
+      }
+      if (this.previewAudio) {
+        this.previewAudio.pause();
+        this.previewAudio = null;
+      }
+      window.dispatchEvent(
+        new CustomEvent("voice-preview-play", { detail: "template-preview" })
+      );
+      const url = demo.startsWith("http") ? demo : window.location.origin + demo;
+      this.previewAudio = new Audio(url);
+      this.previewAudio.play().catch(() => {
+        this.$message.warning(this.$t("roleConfig.noPreviewAudio"));
+      });
+    },
+    showAddTemplateDialog() {      this.dialogTitle = this.$t("templateQuickConfig.addTemplate");
       this.form = {
         id: null,
         agentCode: "小智",
         agentName: this.$t("templateQuickConfig.newTemplate"),
         systemPrompt: "",
+        ttsVoiceId: "",
         sort: 1,
         model: { ...DEFAULT_MODEL_CONFIG }
       };
       this.originalForm = JSON.parse(JSON.stringify(this.form));
+      this.loadVoiceOptions();
       this.dialogVisible = true;
     },
     editTemplate(row) {
@@ -253,6 +358,7 @@ export default {
             agentCode: template.agentCode || "小智",
             agentName: template.agentName || "",
             systemPrompt: template.systemPrompt || "",
+            ttsVoiceId: template.ttsVoiceId || "",
             sort: template.sort || 0,
             model: {
               ttsModelId: template.ttsModelId || DEFAULT_MODEL_CONFIG.ttsModelId,
@@ -264,6 +370,7 @@ export default {
               intentModelId: template.intentModelId || DEFAULT_MODEL_CONFIG.intentModelId
             }
           };
+          this.loadVoiceOptions();
           this.originalForm = JSON.parse(JSON.stringify(this.form));
           this.dialogVisible = true;
         } else {
@@ -280,6 +387,7 @@ export default {
           agentCode: this.form.agentCode,
           agentName: this.form.agentName,
           systemPrompt: this.form.systemPrompt,
+          ttsVoiceId: this.form.ttsVoiceId || "",
           sort: this.form.sort,
           functions: [],
           ...this.form.model
@@ -395,6 +503,15 @@ export default {
 </script>
 
 <style lang="scss" scoped>
+.voice-select-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.voice-select {
+  flex: 1;
+}
 .welcome {
   min-width: 900px;
   min-height: 506px;

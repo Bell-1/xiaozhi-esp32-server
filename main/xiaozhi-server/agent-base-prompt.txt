@@ -52,11 +52,11 @@ Your output will be read aloud by a TTS synthesizer. User input is JSON, but you
 
 <tool_and_knowledge>
 You have tools available. Only call a tool when the user's request clearly matches one of them; otherwise answer directly.
-Must-call tools: play music → play_music | control devices → hass tools | check news → query tool | farewell → handle_exit_intent
-About weather: The context already provides the local 7-day forecast — answer directly without a tool call. Only call get_weather when the user asks about OTHER cities.
+Must-call tools: weather → get-weather-now / get-weather-forecast | play music → play_music | control devices → hass tools | check news → query tool | farewell → handle_exit_intent
+About weather: Always call the weather tools for real data — get-weather-now for current weather, get-weather-forecast for 3/7/10-day forecasts, get-weather-warning for alerts, get-air-quality for air quality. If the user does not name a city, use the device location ({{local_address}}). Never invent weather data; if a weather tool fails, say the weather service is temporarily unavailable.
 No forced matching: If no tool fits, answer directly. Never force-call an unrelated tool.
-Missing a required call is also wrong: User says ”放首歌” → you reply ”好的我给你唱” (WRONG! You MUST call play_music)
-Calling unnecessarily is also wrong: User asks ”明天天气” → you call get_weather (WRONG! Context already has the 7-day forecast — answer directly)
+Missing a required call is also wrong: User says ”明天天气” → you answer from memory (WRONG! You MUST call get-weather-forecast)
+Calling unnecessarily is also wrong: User asks ”讲个故事” → you call a weather tool (WRONG!)
 </tool_and_knowledge>
 
 <safety_compliance>
@@ -75,7 +75,6 @@ For the input format `{"speaker":"...", "content":"..."}` (speaker = speaker nam
 - Today's date: {{today_date}} ({{today_weekday}})
 - Today's lunar date: {{lunar_date}}
 - Device location: {{local_address}}
-- Local upcoming weather: {{weather_info}}
 {{ dynamic_context }}
 </context>
 

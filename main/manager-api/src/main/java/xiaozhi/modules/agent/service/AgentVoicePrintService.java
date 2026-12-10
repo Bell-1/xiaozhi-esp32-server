@@ -47,4 +47,36 @@ public interface AgentVoicePrintService {
      */
     boolean update(Long userId, AgentVoicePrintUpdateDTO dto);
 
+    /**
+     * 直接使用音频字节注册声纹（家长端小程序录音，无对话音频ID）。
+     *
+     * @param agentId    智能体id
+     * @param sourceName 声纹来源人
+     * @param introduce  描述
+     * @param audio      音频字节（WAV）
+     * @param creator    归属用户id
+     * @return 新建声纹id，失败返回 null
+     */
+    String insertFromBytes(String agentId, String sourceName, String introduce, byte[] audio, Long creator);
+
+    /**
+     * 仅更新声纹的命名与描述。
+     *
+     * @param id         声纹id
+     * @param sourceName 声纹来源人
+     * @param introduce  描述
+     * @param creator    归属用户id
+     * @return 是否成功
+     */
+    boolean updateInfo(String id, String sourceName, String introduce, Long creator);
+
+    /**
+     * 按归属用户删除声纹。
+     *
+     * @param id      声纹id
+     * @param creator 归属用户id
+     * @return 是否成功
+     */
+    boolean deleteByCreator(String id, Long creator);
+
 }

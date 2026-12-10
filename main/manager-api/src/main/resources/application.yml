@@ -64,3 +64,13 @@ mybatis-plus:
     prefix:
     blobType: BLOB
     boolValue: TRUE
+xiaozhi:
+  service-token: ${XIAOZHI_SERVICE_TOKEN:xiaozhi-internal-2026}
+
+# 音色试听文件目录
+voice-preview:
+  path: ./data/voice-preview
+
+# 音色试听生成服务（xiaozhi-server 内部接口）
+tts:
+  preview-url: ${TTS_PREVIEW_URL:http://127.0.0.1:8003/internal/tts/preview}

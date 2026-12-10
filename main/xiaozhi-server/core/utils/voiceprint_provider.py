@@ -27,13 +27,40 @@ def resolve_speaker_identification(
     score: float,
     speaker_map: Dict[str, Dict[str, str]],
     similarity_threshold: float,
+    scores: Optional[Dict[str, float]] = None,
+    margin: float = 0.0,
 ) -> SpeakerIdentification:
-    """把声纹接口返回的 speaker_id / score 解析成展示名，并保留命中的 id。"""
+    """把声纹接口返回的 speaker_id / score 解析成展示名，并保留命中的 id。
+
+    scores 为各候选人的分数时，还会检查最高分与次高分的差距：
+    差距过小说明声音特征不明确（如家长与孩子声音接近），宁可不认也不认错人。
+    """
     if score < similarity_threshold:
         return SpeakerIdentification(None, UNKNOWN_SPEAKER_NAME)
+    if scores and margin > 0:
+        ranked = sorted(scores.values(), reverse=True)
+        if len(ranked) >= 2 and ranked[0] - ranked[1] < margin:
+            logger.bind(tag=TAG).info(
+                f"声纹分数接近({ranked[0]:.3f} vs {ranked[1]:.3f})，判定为未知说话人"
+            )
+            return SpeakerIdentification(None, UNKNOWN_SPEAKER_NAME)
     if speaker_id and speaker_id in speaker_map:
         return SpeakerIdentification(speaker_id, speaker_map[speaker_id]["name"])
     return SpeakerIdentification(None, UNKNOWN_SPEAKER_NAME)
+
+
+def _wav_duration_seconds(audio_data: bytes) -> Optional[float]:
+    """从 wav 字节中读取时长（秒），解析失败返回 None"""
+    try:
+        import io
+        import wave
+
+        with wave.open(io.BytesIO(audio_data), "rb") as wf:
+            rate = wf.getframerate()
+            frames = wf.getnframes()
+        return frames / rate if rate else None
+    except Exception:
+        return None
 
 
 class VoiceprintProvider:
@@ -45,6 +72,11 @@ class VoiceprintProvider:
         self.speaker_map = self._parse_speakers()
         # 声纹识别相似度阈值，默认0.4
         self.similarity_threshold = float(config.get("similarity_threshold", 0.4))
+        # 最高分与次高分的最小差距，差距太小按未知处理，避免认错人
+        self.similarity_margin = float(config.get("similarity_margin", 0.05))
+        # 太短的语音（如“嗯”“在呢”）特征不可靠，跳过识别。
+        # 像“我是谁”“猜猜我是谁”这类短问句约 0.6~1 秒，门槛过高会直接漏识别。
+        self.min_audio_seconds = float(config.get("min_audio_seconds", 0.5))
         
         # 解析API地址和密钥
         self.api_url = None
@@ -178,7 +210,14 @@ class VoiceprintProvider:
             
         try:
             api_start_time = time.monotonic()
-            
+
+            duration = _wav_duration_seconds(audio_data)
+            if duration is not None and duration < self.min_audio_seconds:
+                logger.bind(tag=TAG).debug(
+                    f"语音过短({duration:.2f}s < {self.min_audio_seconds}s)，跳过声纹识别"
+                )
+                return None
+
             # 准备请求头
             headers = {
                 'Authorization': f'Bearer {self.api_key}',
@@ -188,6 +227,7 @@ class VoiceprintProvider:
             # 准备multipart/form-data数据
             data = aiohttp.FormData()
             data.add_field('speaker_ids', ','.join(self.speaker_ids))
+            data.add_field('include_scores', 'true')
             data.add_field('file', audio_data, filename='audio.wav', content_type='audio/wav')
             
             timeout = aiohttp.ClientTimeout(total=10)
@@ -200,12 +240,14 @@ class VoiceprintProvider:
                         result = await response.json()
                         speaker_id = result.get("speaker_id")
                         score = result.get("score", 0)
+                        scores = result.get("scores")
                         total_elapsed_time = time.monotonic() - api_start_time
                         
                         logger.bind(tag=TAG).info(f"声纹识别耗时: {total_elapsed_time:.3f}s")
                         
                         identified = resolve_speaker_identification(
-                            speaker_id, score, self.speaker_map, self.similarity_threshold
+                            speaker_id, score, self.speaker_map,
+                            self.similarity_threshold, scores, self.similarity_margin,
                         )
                         # 三种结果：命中 / 低于阈值 / id不在配置中
                         if identified.speaker_id:

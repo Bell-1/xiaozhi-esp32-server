@@ -14,7 +14,13 @@
           </el-table-column>
           <el-table-column :label="$t('ttsModel.voiceCode')" align="center">
             <template slot-scope="scope">
-              <el-input v-if="scope.row.editing" v-model="scope.row.voiceCode"></el-input>
+              <div v-if="scope.row.editing" class="voice-code-edit">
+                <el-input v-model="scope.row.voiceCode"></el-input>
+                <el-button size="mini" type="primary" class="generate-demo-btn"
+                  :loading="scope.row.generating" :disabled="!scope.row.voiceCode" @click="generateDemo(scope.row)">
+                  {{ $t('ttsModel.generateDemo') }}
+                </el-button>
+              </div>
               <span v-else>{{ scope.row.voiceCode }}</span>
             </template>
           </el-table-column>
@@ -526,6 +532,32 @@ export default {
 
     isValidAudioUrl(url) {
       return url && (url.endsWith('.mp3') || url.endsWith('.ogg') || url.endsWith('.wav'));
+    },
+
+    generateDemo(row) {
+      if (!row.voiceCode) {
+        this.$message.warning(this.$t('editVoiceDialog.requiredVoiceCode'));
+        return;
+      }
+      this.$set(row, 'generating', true);
+      Api.timbre.generateVoiceDemo({
+        ttsModelId: this.ttsModelId,
+        voiceCode: row.voiceCode
+      }, (res) => {
+        row.generating = false;
+        if (res && res.code === 0 && res.data && res.data.url) {
+          row.voiceDemo = res.data.url;
+          this.$message.success({
+            message: this.$t('ttsModel.generateDemoSuccess'),
+            showClose: true
+          });
+        } else {
+          this.$message.error({
+            message: (res && res.msg) || this.$t('ttsModel.generateDemoFailed'),
+            showClose: true
+          });
+        }
+      });
     }
   }
 };
@@ -681,9 +713,15 @@ export default {
   word-break: break-all !important;
 }
 
-/* 按钮组定位调整 */
+/* 按钮组定位调整：内容超出时固定在弹窗底部 */
 .action-buttons {
-  padding-top: 10px;
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  margin: 10px -20px -20px;
+  padding: 12px 20px;
+  background: #fff;
+  box-shadow: 0 -4px 8px rgba(0, 0, 0, 0.06);
   text-align: left;
 }
 
@@ -697,6 +735,15 @@ export default {
 /* 音频输入框特殊处理 */
 .audio-input ::v-deep .el-input__inner {
   min-width: 200px;
+}
+
+.generate-demo-btn {
+  width: 100%;
+  margin: 6px 0 0;
+}
+
+.voice-code-edit {
+  padding: 4px 0;
 }
 
 /* 操作按钮弹性布局 */

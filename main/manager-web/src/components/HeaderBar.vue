@@ -102,7 +102,8 @@
             $route.path === '/ota-management' ||
             $route.path === '/user-management' ||
             $route.path === '/feature-management' ||
-            $route.path === '/replacement-word-management'
+            $route.path === '/replacement-word-management' ||
+            $route.path === '/voice-management'
         }" @visible-change="handleParamDropdownVisibleChange">
           <span class="el-dropdown-link">
             <img loading="lazy" alt="" src="@/assets/header/param_management.png" :style="{
@@ -115,7 +116,8 @@
                   $route.path === '/ota-management' ||
                   $route.path === '/user-management' ||
                   $route.path === '/feature-management' ||
-                  $route.path === '/replacement-word-management'
+                  $route.path === '/replacement-word-management' ||
+            $route.path === '/voice-management'
                   ? 'brightness(0) invert(1)'
                   : 'None',
             }" />
@@ -140,6 +142,9 @@
             </el-dropdown-item>
             <el-dropdown-item @click.native="handleRouter('agentTemplate')">
               {{ $t("header.agentTemplate") }}
+            </el-dropdown-item>
+            <el-dropdown-item @click.native="handleRouter('voiceManagement')">
+              {{ $t("header.voiceManagement") }}
             </el-dropdown-item>
             <el-dropdown-item @click.native="handleRouter('replacementWordManagement')">
               {{ $t("header.replacementWordManagement") }}
@@ -217,6 +222,7 @@ export default {
         dictManagement: "/dict-management",
         providerManagement: "/provider-management",
         agentTemplate: "/agent-template-management",
+        voiceManagement: "/voice-management",
         replacementWordManagement: "/replacement-word-management",
         serverSideManagement: "/server-side-management",
         featureManagement: "/feature-management",

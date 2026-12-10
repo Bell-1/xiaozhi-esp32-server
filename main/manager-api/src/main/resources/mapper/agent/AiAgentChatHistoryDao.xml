@@ -30,6 +30,7 @@
     <!-- 同一列映射一份墙钟时间，兼容旧客户端 -->
     <result column="created_at" property="createdAt" />
     <result column="chat_count" property="chatCount" />
+    <result column="last_content" property="lastMessage" />
   </resultMap>
 
   <select id="selectSessionPage" resultMap="SessionPageResultMap">
@@ -38,6 +39,45 @@
     WHERE agent_id = #{agentId}
     GROUP BY session_id
     ORDER BY MAX(created_at) DESC
+  </select>
+
+  <select id="selectSessionListByMac" resultMap="SessionPageResultMap">
+    SELECT h.session_id,
+           MAX(h.created_at) AS created_at,
+           COUNT(*) AS chat_count,
+           (SELECT h2.content
+            FROM ai_agent_chat_history h2
+            WHERE h2.session_id = h.session_id
+              AND h2.mac_address = #{macAddress}
+              AND h2.chat_type IN (1, 2)
+            ORDER BY h2.created_at DESC, h2.id DESC
+            LIMIT 1) AS last_content
+    FROM ai_agent_chat_history h
+    WHERE h.mac_address = #{macAddress}
+      AND h.chat_type IN (1, 2)
+    GROUP BY h.session_id
+    ORDER BY MAX(h.created_at) DESC
+    LIMIT #{limit}
+  </select>
+
+  <select id="selectUsageByDay" resultType="java.util.LinkedHashMap">
+    SELECT day,
+           SUM(chat_count) AS chatCount,
+           SUM(message_count) AS messageCount,
+           SUM(duration_seconds) AS durationSeconds
+    FROM (
+      SELECT DATE_FORMAT(created_at, '%Y-%m-%d') AS day,
+             COUNT(CASE WHEN chat_type = 1 THEN 1 END) AS chat_count,
+             COUNT(*) AS message_count,
+             TIMESTAMPDIFF(SECOND, MIN(created_at), MAX(created_at)) AS duration_seconds
+      FROM ai_agent_chat_history
+      WHERE mac_address = #{macAddress}
+        AND chat_type IN (1, 2)
+        AND created_at &gt;= #{startTime}
+      GROUP BY session_id, DATE_FORMAT(created_at, '%Y-%m-%d')
+    ) t
+    GROUP BY day
+    ORDER BY day ASC
   </select>
 
   <select id="getAudioIdsByAgentId" resultType="java.lang.String">

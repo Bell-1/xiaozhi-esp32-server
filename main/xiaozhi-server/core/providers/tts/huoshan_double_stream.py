@@ -147,6 +147,7 @@ class TTSProvider(TTSProviderBase):
         self._pending_prefix = ""
         self.appId = config.get("appid")
         self.access_token = config.get("access_token")
+        self.api_key = config.get("api_key")
         self.cluster = config.get("cluster")
         self.resource_id = config.get("resource_id")
         self.resource_type = True if self.resource_id == "seed-tts-2.0" else False
@@ -203,7 +204,7 @@ class TTSProvider(TTSProviderBase):
         self.enable_ws_reuse = False if str(enable_ws_reuse_value).lower() == 'false' else True
         self.tts_text = ""
 
-        model_key_msg = check_model_key("TTS", self.access_token)
+        model_key_msg = check_model_key("TTS", self.api_key or self.access_token)
         if model_key_msg:
             logger.bind(tag=TAG).error(model_key_msg)
 
@@ -235,11 +236,16 @@ class TTSProvider(TTSProviderBase):
             await self._cancel_monitor_task()
 
             ws_header = {
-                "X-Api-App-Key": self.appId,
-                "X-Api-Access-Key": self.access_token,
                 "X-Api-Resource-Id": self.resource_id,
                 "X-Api-Connect-Id": uuid.uuid4(),
             }
+            if self.api_key:
+                # 新版控制台使用 API Key 鉴权
+                ws_header["X-Api-Key"] = self.api_key
+            else:
+                # 旧版控制台使用 AppID + AccessToken 鉴权
+                ws_header["X-Api-App-Key"] = self.appId
+                ws_header["X-Api-Access-Key"] = self.access_token
             self.ws = await websockets.connect(
                 self.ws_url, additional_headers=ws_header, max_size=1000000000
             )
@@ -274,7 +280,7 @@ class TTSProvider(TTSProviderBase):
 
     def tts_text_priority_thread(self):
         """火山引擎双流式TTS的文本处理线程"""
-        while not self.conn.stop_event.is_set():
+        while not self.stop_requested:
             try:
                 message = self.tts_text_queue.get(timeout=1)
 
@@ -514,7 +520,7 @@ class TTSProvider(TTSProviderBase):
     async def _start_monitor_tts_response(self):
         """监听TTS响应 - 长期运行"""
         try:
-            while not self.conn.stop_event.is_set():
+            while not self.stop_requested:
                 try:
                     msg = await self.ws.recv()
                     res = self.parser_response(msg)

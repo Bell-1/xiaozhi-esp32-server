@@ -37,4 +37,9 @@ public class AgentChatSessionDTO {
      * 会话标题
      */
     private String title;
+
+    /**
+     * 最后一条消息内容（家长端会话列表使用）
+     */
+    private String lastMessage;
 }

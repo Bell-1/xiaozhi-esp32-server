@@ -41,6 +41,13 @@ async def load_config():
 
     if custom_config.get("manager-api", {}).get("url"):
         config = await get_config_from_api_async(custom_config)
+        # 无语音断连时间以本地配置为准（0 表示不断开，设备休眠时保持在线）
+        config["close_connection_no_voice_time"] = (
+            custom_config.get("server") or {}
+        ).get(
+            "close_connection_no_voice_time",
+            default_config.get("close_connection_no_voice_time", 30),
+        )
     else:
         # 合并配置
         config = merge_configs(default_config, custom_config)
@@ -67,7 +74,9 @@ async def get_config_from_api_async(config):
         "url": config["manager-api"].get("url", ""),
         "secret": config["manager-api"].get("secret", ""),
     }
-    auth_enabled = config_data.get("server", {}).get("auth", {}).get("enabled", False)
+    # 智控台下发的认证配置（含设备白名单 allowed_devices）
+    api_auth = config_data.get("server", {}).get("auth") or {}
+    auth_enabled = api_auth.get("enabled", False)
     # server的配置以本地为准
     if config.get("server"):
         config_data["server"] = {
@@ -77,7 +86,11 @@ async def get_config_from_api_async(config):
             "vision_explain": config["server"].get("vision_explain", ""),
             "auth_key": config["server"].get("auth_key", ""),
         }
-    config_data["server"]["auth"] = {"enabled": auth_enabled}
+    # 合并认证配置：保留智控台下发的白名单等字段，本地配置优先覆盖
+    local_auth = (config.get("server") or {}).get("auth") or {}
+    auth_config = {**api_auth, **local_auth}
+    auth_config["enabled"] = auth_enabled
+    config_data["server"]["auth"] = auth_config
     # 如果服务器没有prompt_template，则从本地配置读取
     if not config_data.get("prompt_template"):
         config_data["prompt_template"] = config.get("prompt_template")

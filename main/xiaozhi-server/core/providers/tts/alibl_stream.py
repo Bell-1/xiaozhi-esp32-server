@@ -107,7 +107,7 @@ class TTSProvider(TTSProviderBase):
 
     def tts_text_priority_thread(self):
         """流式TTS文本处理线程"""
-        while not self.conn.stop_event.is_set():
+        while not self.stop_requested:
             try:
                 message = self.tts_text_queue.get(timeout=1)
 
@@ -361,7 +361,7 @@ class TTSProvider(TTSProviderBase):
     async def _start_monitor_tts_response(self):
         """监听TTS响应 - 长期运行"""
         try:
-            while not self.conn.stop_event.is_set():
+            while not self.stop_requested:
                 try:
                     msg = await self.ws.recv()
                     self.last_active_time = time.time()

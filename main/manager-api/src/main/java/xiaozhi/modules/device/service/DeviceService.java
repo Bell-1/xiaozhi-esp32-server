@@ -11,6 +11,7 @@ import xiaozhi.modules.device.dto.DevicePageUserDTO;
 import xiaozhi.modules.device.dto.DeviceReportReqDTO;
 import xiaozhi.modules.device.dto.DeviceReportRespDTO;
 import xiaozhi.modules.device.entity.DeviceEntity;
+import xiaozhi.modules.device.entity.OtaEntity;
 import xiaozhi.modules.device.vo.UserShowDeviceListVO;
 
 public interface DeviceService extends BaseService<DeviceEntity> {
@@ -34,6 +35,22 @@ public interface DeviceService extends BaseService<DeviceEntity> {
      * 获取用户指定智能体的设备列表（带时区处理），
      */
     List<UserShowDeviceListVO> getUserDeviceList(Long userId, String agentId);
+
+    /**
+     * 获取指定智能体下的全部设备列表（不区分设备归属用户，用于运营后台）
+     */
+    List<UserShowDeviceListVO> getAgentDeviceList(String agentId);
+
+    /**
+     * 设备在线时，通过 MQTT 网关主动下发固件升级指令，立即开始下载安装。
+     * 网关未配置或下发失败时返回 false，调用方可回退为等待设备下次 OTA 检查。
+     */
+    boolean pushFirmwareUpgrade(DeviceEntity device, OtaEntity ota);
+
+    /**
+     * 设备上报告固件下载/安装进度。
+     */
+    void reportOtaProgress(String macAddress, Integer progress, String status, String error);
 
     /**
      * 解绑设备

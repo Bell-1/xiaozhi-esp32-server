@@ -23,6 +23,7 @@ import xiaozhi.common.user.UserDetail;
 import xiaozhi.modules.device.dao.DeviceDao;
 import xiaozhi.modules.device.entity.DeviceEntity;
 import xiaozhi.modules.device.service.DeviceAddressBookService;
+import xiaozhi.modules.device.service.DeviceOtaHistoryService;
 import xiaozhi.modules.device.service.OtaService;
 import xiaozhi.modules.security.user.SecurityUser;
 import xiaozhi.modules.sys.service.SysParamsService;
@@ -143,7 +144,8 @@ class DeviceServiceImplTest {
         // baseDao 由父类持有，子类内部赋给 this，测试类自己碰不到它
         return new DeviceServiceImpl(
                 dao, mock(SysUserUtilService.class), mock(SysParamsService.class),
-                mock(RedisUtils.class), mock(OtaService.class), addressBookService) {
+                mock(RedisUtils.class), mock(OtaService.class), mock(DeviceOtaHistoryService.class),
+                addressBookService, mock(xiaozhi.modules.app.dao.AppDeviceBindingMapper.class)) {
             {
                 this.baseDao = dao;
             }

@@ -1,6 +1,7 @@
 package xiaozhi.modules.device.controller;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Map;
 
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.http.MediaType;
@@ -72,6 +73,23 @@ public class OTAController {
             return ResponseEntity.status(202).build();
         }
         return ResponseEntity.ok("success");
+    }
+
+    @Operation(summary = "设备上报固件升级进度")
+    @PostMapping("progress")
+    public ResponseEntity<String> reportProgress(
+            @RequestBody Map<String, Object> body,
+            @Parameter(name = "Device-Id", description = "设备唯一标识", required = true, in = ParameterIn.HEADER) @RequestHeader("Device-Id") String deviceId) {
+        if (StringUtils.isBlank(deviceId)) {
+            return ResponseEntity.badRequest().body("{\"code\":400}");
+        }
+        Integer progress = body.get("progress") instanceof Number
+                ? ((Number) body.get("progress")).intValue()
+                : 0;
+        String status = body.get("status") == null ? "downloading" : String.valueOf(body.get("status"));
+        String error = body.get("error") == null ? null : String.valueOf(body.get("error"));
+        deviceService.reportOtaProgress(deviceId, progress, status, error);
+        return ResponseEntity.ok("{\"code\":0}");
     }
 
     @GetMapping

@@ -77,7 +77,9 @@ public class ShiroConfig {
          */
         Map<String, String> filterMap = new LinkedHashMap<>();
         filterMap.put("/ota/**", "anon");
+        filterMap.put("/public/**", "anon");
         filterMap.put("/otaMag/download/**", "anon");
+        filterMap.put("/voice-preview/**", "anon");
         filterMap.put("/webjars/**", "anon");
         filterMap.put("/druid/**", "anon");
         filterMap.put("/v3/api-docs/**", "anon");
@@ -99,6 +101,10 @@ public class ShiroConfig {
         filterMap.put("/agent/chat-title/**", "server");
         filterMap.put("/agent/play/**", "anon");
         filterMap.put("/voiceClone/play/**", "anon");
+        // 家长端由 AppAuthFilter 独立鉴权，不走平台后台 Shiro 会话
+        filterMap.put("/app/**", "anon");
+        // 语音服务内部接口由 InternalAuthFilter 鉴权
+        filterMap.put("/internal/**", "anon");
         filterMap.put("/**", "oauth2");
         shiroFilter.setFilterChainDefinitionMap(filterMap);
 

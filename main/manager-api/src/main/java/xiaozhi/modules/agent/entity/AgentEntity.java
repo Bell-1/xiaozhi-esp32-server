@@ -73,6 +73,30 @@ public class AgentEntity {
     @Schema(description = "角色设定参数")
     private String systemPrompt;
 
+    @Schema(description = "家长端用户ID，空表示系统/运营创建")
+    private Long ownerAppUserId;
+
+    @Schema(description = "来源模板ID")
+    private String templateId;
+
+    @Schema(description = "是否系统智能体（1是）")
+    private Integer isSystem;
+
+    @Schema(description = "是否启用（1是）")
+    private Integer isEnabled;
+
+    @Schema(description = "用户人设补充（非系统提示词）")
+    private String personaPrompt;
+
+    @Schema(description = "头像/图标")
+    private String avatar;
+
+    @Schema(description = "适用年龄")
+    private String ageRange;
+
+    @Schema(description = "简介")
+    private String intro;
+
     @Schema(description = "总结记忆", example = "构建可生长的动态记忆网络，在有限空间内保留关键信息的同时，智能维护信息演变轨迹\n" +
             "根据对话记录，总结user的重要信息，以便在未来的对话中提供更个性化的服务", requiredMode = Schema.RequiredMode.NOT_REQUIRED)
     private String summaryMemory;

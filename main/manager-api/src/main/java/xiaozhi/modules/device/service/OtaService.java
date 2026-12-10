@@ -1,5 +1,6 @@
 package xiaozhi.modules.device.service;
 
+import java.util.List;
 import java.util.Map;
 
 import xiaozhi.common.page.PageData;
@@ -19,4 +20,6 @@ public interface OtaService extends BaseService<OtaEntity> {
     void delete(String[] ids);
 
     OtaEntity getLatestOta(String type);
+
+    List<OtaEntity> listByType(String type);
 }

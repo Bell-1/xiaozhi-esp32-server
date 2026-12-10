@@ -142,7 +142,8 @@ class DeviceControllerTest {
                 deviceService,
                 addressBookService,
                 mock(RedisUtils.class),
-                mock(SysParamsService.class));
+                mock(SysParamsService.class),
+                mock(xiaozhi.modules.agent.service.AgentService.class));
     }
 
     private DeviceEntity ownedDevice() {

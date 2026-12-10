@@ -1,5 +1,6 @@
 package xiaozhi.modules.agent.controller;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -52,6 +53,7 @@ import xiaozhi.modules.agent.service.AgentService;
 import xiaozhi.modules.agent.vo.AgentChatHistoryUserVO;
 import xiaozhi.modules.agent.vo.AgentInfoVO;
 import xiaozhi.modules.security.user.SecurityUser;
+import xiaozhi.modules.sys.service.SysParamsService;
 
 @Tag(name = "智能体管理")
 @AllArgsConstructor
@@ -66,6 +68,7 @@ public class AgentController {
     private final AgentChatSummaryService agentChatSummaryService;
     private final RedisUtils redisUtils;
     private final AgentTagService agentTagService;
+    private final SysParamsService sysParamsService;
 
     private void requireAgentPermission(String agentId) {
         if (!agentService.checkAgentPermission(agentId, SecurityUser.getUserId())) {
@@ -89,6 +92,39 @@ public class AgentController {
         }
         requireAgentPermission(agentId);
         return agentId;
+    }
+
+    @GetMapping("/default")
+    @Operation(summary = "获取全局默认智能体（运营）")
+    @RequiresPermissions("sys:role:superAdmin")
+    public Result<Map<String, Object>> getDefaultAgent() {
+        Map<String, Object> data = new HashMap<>();
+        String agentId = sysParamsService.getValue("default_agent_id", false);
+        data.put("agentId", agentId);
+        if (StringUtils.isNotBlank(agentId)) {
+            AgentEntity agent = agentService.selectById(agentId);
+            data.put("agentName", agent == null ? null : agent.getAgentName());
+        }
+        return new Result<Map<String, Object>>().ok(data);
+    }
+
+    @PutMapping("/default")
+    @Operation(summary = "设置全局默认智能体（运营）")
+    @RequiresPermissions("sys:role:superAdmin")
+    public Result<Void> updateDefaultAgent(@RequestBody Map<String, String> body) {
+        String agentId = StringUtils.trimToNull(body.get("agentId"));
+        if (agentId == null) {
+            return new Result<Void>().error("智能体ID不能为空");
+        }
+        AgentEntity agent = agentService.selectById(agentId);
+        if (agent == null) {
+            return new Result<Void>().error("智能体不存在");
+        }
+        if (!Integer.valueOf(1).equals(agent.getIsEnabled())) {
+            return new Result<Void>().error("智能体未启用");
+        }
+        sysParamsService.updateValueByCode("default_agent_id", agentId);
+        return new Result<>();
     }
 
     @GetMapping("/list")

@@ -5,6 +5,7 @@ import asyncio
 import re
 import websockets
 from config.logger import setup_logging
+from core.utils.device_metrics_api import report_device_metrics
 from .mcp_endpoint_client import MCPEndpointClient
 from .mcp_speaker import build_mcp_endpoint_tool_payload
 
@@ -188,6 +189,9 @@ async def handle_mcp_endpoint_message(mcp_client: MCPEndpointClient, message: st
                         logger.bind(tag=TAG).info(
                             f"MCP接入点工具获取完成，共 {len(mcp_client.tools)} 个工具"
                         )
+
+                        # 工具就绪后上报一次设备运行指标，并定时刷新
+                        asyncio.create_task(_device_metrics_loop(mcp_client))
                 else:
                     logger.bind(tag=TAG).warning(
                         "MCP接入点工具列表响应结果为空或格式错误"
@@ -396,3 +400,58 @@ async def call_mcp_endpoint_tool(
     except Exception as e:
         await mcp_client.cleanup_call_result(tool_call_id)
         raise e
+
+
+async def _device_metrics_loop(mcp_client: MCPEndpointClient):
+    """工具就绪后读取设备状态并上报，连接存续期间每 5 分钟刷新一次。"""
+    while True:
+        try:
+            if not await mcp_client.is_ready():
+                return
+            await _fetch_and_report_device_metrics(mcp_client)
+        except Exception:
+            pass
+        await asyncio.sleep(300)
+
+
+async def _fetch_and_report_device_metrics(mcp_client: MCPEndpointClient):
+    conn = getattr(mcp_client, "conn", None)
+    mac = getattr(conn, "device_id", None) if conn else None
+    if not mac:
+        return
+
+    tool_name = None
+    for sanitized, original in mcp_client.name_mapping.items():
+        if "get_device_status" in original.lower():
+            tool_name = sanitized
+            break
+    if not tool_name:
+        return
+
+    try:
+        raw = await call_mcp_endpoint_tool(mcp_client, tool_name, "{}", timeout=8)
+        data = json.loads(raw) if isinstance(raw, str) else raw
+        if not isinstance(data, dict):
+            return
+
+        battery = data.get("battery") if isinstance(data.get("battery"), dict) else {}
+        audio = data.get("audio_speaker") if isinstance(data.get("audio_speaker"), dict) else {}
+        network = data.get("network") if isinstance(data.get("network"), dict) else {}
+
+        kwargs = {}
+        if battery.get("level") is not None:
+            kwargs["battery_level"] = battery.get("level")
+        if battery.get("charging") is not None:
+            kwargs["battery_charging"] = 1 if battery.get("charging") else 0
+        if audio.get("volume") is not None:
+            kwargs["volume"] = audio.get("volume")
+        if network.get("ssid"):
+            kwargs["wifi_ssid"] = network.get("ssid")
+        if network.get("rssi") is not None:
+            kwargs["wifi_rssi"] = network.get("rssi")
+        if network.get("ip"):
+            kwargs["wifi_ip"] = network.get("ip")
+        if kwargs:
+            await asyncio.to_thread(report_device_metrics, mac, **kwargs)
+    except Exception as e:
+        logger.bind(tag=TAG).debug(f"读取设备指标失败: {e}")

@@ -1,8 +1,10 @@
 import asyncio
 import logging
+import time
 
 import websockets
 from config.logger import setup_logging
+from core.utils.device_metrics_api import report_device_heartbeat, report_device_offline
 
 
 class SuppressInvalidHandshakeFilter(logging.Filter):
@@ -67,20 +69,81 @@ class WebSocketServer:
         secret_key = self.config["server"]["auth_key"]
         expire_seconds = auth_config.get("expire_seconds", None)
         self.auth = AuthManager(secret_key=secret_key, expire_seconds=expire_seconds)
+        # device_id -> 在线的 ConnectionHandler，供定时提醒主动播报
+        self.active_handlers = {}
+        self._schedule_task = None
+
+    def register_handler(self, device_id, handler):
+        if device_id:
+            self.active_handlers[device_id] = handler
+
+    def unregister_handler(self, device_id, handler=None):
+        if not device_id:
+            return
+        if handler is None or self.active_handlers.get(device_id) is handler:
+            self.active_handlers.pop(device_id, None)
+
+    async def _schedule_loop(self):
+        """每秒检查一次定时提醒/闹钟。"""
+        from core.utils import scheduled_tasks as st
+
+        while True:
+            try:
+                now = time.time()
+                for task in st.fetch_due(now, limit=20):
+                    handler = self.active_handlers.get(task.get("device_id"))
+                    if handler is None or not getattr(handler, "websocket", None):
+                        st.release_task(task["id"], missed=True)
+                        continue
+                    if getattr(handler, "tts", None) is None:
+                        st.release_task(task["id"], missed=False)
+                        continue
+                    if getattr(handler, "client_is_speaking", False):
+                        st.release_task(task["id"], missed=False)
+                        continue
+                    try:
+                        ok = await handler.play_schedule_ring(task)
+                    except Exception as e:
+                        self.logger.bind(tag=TAG).warning(f"定时提醒播报失败: {e}")
+                        ok = False
+                    if ok:
+                        st.complete_task(task["id"], time.time())
+                        self.logger.bind(tag=TAG).info(
+                            f"定时提醒已播报: {task.get('text')}"
+                        )
+                    else:
+                        st.release_task(task["id"], missed=True)
+            except Exception as e:
+                self.logger.bind(tag=TAG).warning(f"定时任务调度异常: {e}")
+            await asyncio.sleep(1)
 
     async def start(self):
         server_config = self.config["server"]
         host = server_config.get("ip", "0.0.0.0")
         port = int(server_config.get("port", 8000))
 
+        self._schedule_task = asyncio.create_task(self._schedule_loop())
+
         async with websockets.serve(
             self._handle_connection,
             host,
             port,
             process_request=self._http_response,
-            ping_interval=None,
+            ping_interval=30,
+            ping_timeout=30,
         ):
             await asyncio.Future()
+
+    async def _report_heartbeat_loop(self, device_id):
+        """连接期间每 60 秒上报一次在线心跳，休眠但保持连接时仍在线。"""
+        try:
+            while True:
+                await asyncio.to_thread(report_device_heartbeat, device_id)
+                await asyncio.sleep(60)
+        except asyncio.CancelledError:
+            pass
+        except Exception as e:
+            self.logger.bind(tag=TAG).warning(f"设备在线心跳上报异常: {e}")
 
     async def _handle_connection(self, websocket: websockets.ServerConnection):
         headers = dict(websocket.request.headers)
@@ -127,11 +190,22 @@ class WebSocketServer:
             self._intent,
             self,  # 传入server实例
         )
+        device_id = websocket.request.headers.get("device-id")
+        heartbeat_task = None
+        if device_id:
+            heartbeat_task = asyncio.create_task(self._report_heartbeat_loop(device_id))
         try:
             await handler.handle_connection(websocket)
         except Exception as e:
             self.logger.bind(tag=TAG).error(f"处理连接时出错: {e}")
         finally:
+            if heartbeat_task is not None:
+                heartbeat_task.cancel()
+            if device_id:
+                try:
+                    await asyncio.to_thread(report_device_offline, device_id)
+                except Exception:
+                    pass
             # 强制关闭连接（如果还没有关闭的话）
             try:
                 # 安全地检查WebSocket状态并关闭

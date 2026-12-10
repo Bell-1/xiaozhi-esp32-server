@@ -178,6 +178,54 @@ def remove_punctuation_and_length(text):
     return len(result), result
 
 
+def strip_wakeup_prefix(text, wakeup_words):
+    """去掉文本开头的唤醒词，返回真正要回答的内容。
+
+    支持“唤醒词和问题一起说”的场景，如“你好小智今天天气怎么样”。
+    只去掉开头匹配到的唤醒词及其后的标点；没有匹配到或去掉后为空则原样返回。
+    """
+    if not text or not wakeup_words:
+        return text
+    t = text.lstrip()
+    for word in sorted((w for w in wakeup_words if w), key=len, reverse=True):
+        if t.startswith(word):
+            rest = t[len(word):].lstrip(" ，,、。.！!？?~～")
+            if rest:
+                return rest
+    return text
+
+
+# 明确的休眠/结束对话说法（去掉标点后做包含匹配）
+_SLEEP_INTENT_KEYWORDS = (
+    "休眠", "退下", "跪安", "退安",
+    "你睡吧", "去睡吧", "睡觉吧", "我要睡了", "我睡了", "去睡了", "我要睡觉", "该睡觉了",
+    "我要走了", "我走啦", "我先走了", "我走了",
+    "拜拜", "再见", "晚安",
+    "不聊了", "先不聊了", "不说了", "先这样吧", "先这样",
+    "休息吧", "你去休息", "你也休息", "关机", "关闭对话", "结束对话",
+)
+
+# 带疑问/引用时不做休眠判断，避免“再见是什么意思”“讲个再见的故事”这类误触发
+_SLEEP_NEGATIVE_HINTS = (
+    "什么", "为什么", "怎么", "意思", "是谁", "哪里", "吗", "故事", "儿歌", "唱",
+)
+
+
+def detect_sleep_intent(text):
+    """判断用户是否明确想结束对话、让设备休眠。
+
+    只对较短的整句做判断，避免把故事、儿歌里的“再见”误当成休眠指令。
+    """
+    if not text:
+        return False
+    _, filtered = remove_punctuation_and_length(str(text))
+    if not filtered or len(filtered) > 16:
+        return False
+    if any(hint in filtered for hint in _SLEEP_NEGATIVE_HINTS):
+        return False
+    return any(keyword in filtered for keyword in _SLEEP_INTENT_KEYWORDS)
+
+
 def check_model_key(modelType, modelKey):
     """检查 API key 是不是还停留在出厂占位符上。
 

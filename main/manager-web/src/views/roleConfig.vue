@@ -15,7 +15,7 @@
                 <div class="header-icon">
                   <img loading="lazy" src="@/assets/home/setting-user.png" alt="" />
                 </div>
-                <span class="header-title">{{ form.agentName }}</span>
+                <span class="header-title">{{ headerTitle }}</span>
                 <span v-if="currentVersionNo" class="current-version-tag">
                   {{ $t("roleConfig.currentVersion", { version: currentVersionNo }) }}
                 </span>
@@ -73,87 +73,45 @@
                   <div class="form-column">
                     <el-form-item>
                       <template #label>
-                        <el-tooltip :content="$t('roleConfig.tooltip.agentName')" placement="top" effect="light" popper-class="custom-tooltip">
-                          <span>{{ $t('roleConfig.agentName') }}：</span>
+                        <el-tooltip :content="$t('roleConfig.tooltip.defaultRole')" placement="top" effect="light" popper-class="custom-tooltip">
+                          <span>{{ $t('roleConfig.defaultRole') }}：</span>
                         </el-tooltip>
                       </template>
-                      <el-input
-                        v-model="form.agentName"
+                      <el-select
+                        v-model="selectedRoleTemplateId"
+                        :loading="loadingTemplate"
+                        :placeholder="$t('roleConfig.defaultRoleFollow')"
                         class="form-input"
-                        maxlength="64"
-                      />
+                        clearable
+                        @change="handleDefaultRoleChange"
+                      >
+                        <el-option
+                          v-for="template in templates"
+                          :key="template.id"
+                          :label="template.agentName"
+                          :value="template.id"
+                        />
+                      </el-select>
                     </el-form-item>
                     <el-form-item>
                       <template #label>
-                        <el-tooltip :content="$t('roleConfig.tooltip.roleTemplate')" placement="top" effect="light" popper-class="custom-tooltip">
-                          <span>{{ $t('roleConfig.roleTemplate') }}：</span>
-                        </el-tooltip>
-                      </template>
-                      <div class="template-container">
-                        <div
-                          v-for="(template, index) in templates"
-                          :key="`template-${index}`"
-                          class="template-item"
-                          :class="{ 'template-loading': loadingTemplate }"
-                          @click="selectTemplate(template)"
-                        >
-                          {{ template.agentName }}
-                        </div>
-                      </div>
-                    </el-form-item>
-                    <el-form-item class="context-provider-item">
-                      <template #label>
-                        <el-tooltip :content="$t('roleConfig.tooltip.contextProvider')" placement="top" effect="light" popper-class="custom-tooltip">
-                          <span>{{ $t('roleConfig.contextProvider') }}：</span>
-                        </el-tooltip>
-                      </template>
-                      <div style="display: flex; align-items: center; justify-content: space-between;">
-                        <span style="color: #606266; font-size: 13px;">
-                          {{ $t('roleConfig.contextProviderSuccess', { count: currentContextProviders.length }) }}<a href="https://github.com/xinnan-tech/xiaozhi-esp32-server/blob/main/docs/context-provider-integration.md" target="_blank" class="doc-link">{{ $t('roleConfig.contextProviderDocLink') }}</a>
-                        </span>
-                        <el-button
-                          class="edit-function-btn"
-                          size="small"
-                          @click="openContextProviderDialog"
-                        >
-                          {{ $t('roleConfig.editContextProvider') }}
-                        </el-button>
-                      </div>
-                    </el-form-item>
-                    <el-form-item>
-                      <template #label>
-                        <el-tooltip :content="$t('roleConfig.tooltip.roleIntroduction')" placement="top" effect="light" popper-class="custom-tooltip">
-                          <span>{{ $t('roleConfig.roleIntroduction') }}：</span>
+                        <el-tooltip :content="$t('roleConfig.tooltip.systemPrompt')" placement="top" effect="light" popper-class="custom-tooltip">
+                          <span>{{ $t('roleConfig.systemPrompt') }}：</span>
                         </el-tooltip>
                       </template>
                       <el-input
                         type="textarea"
-                        rows="8"
+                        rows="14"
                         resize="none"
-                        :placeholder="$t('roleConfig.pleaseEnterContent')"
+                        :placeholder="$t('roleConfig.pleaseEnterSystemPrompt')"
                         v-model="form.systemPrompt"
-                        maxlength="2000"
+                        maxlength="10000"
                         show-word-limit
                         class="form-textarea"
                       />
-                    </el-form-item>
-
-                    <el-form-item>
-                      <template #label>
-                        <el-tooltip :content="$t('roleConfig.tooltip.memoryHis')" placement="top" effect="light" popper-class="custom-tooltip">
-                          <span>{{ $t('roleConfig.memoryHis') }}：</span>
-                        </el-tooltip>
-                      </template>
-                      <el-input
-                        type="textarea"
-                        rows="4"
-                        resize="none"
-                        v-model="form.summaryMemory"
-                        maxlength="2000"
-                        show-word-limit
-                        class="form-textarea"
-                        :disabled="form.model.memModelId !== 'Memory_mem_local_short'"
-                      />
+                      <div class="system-prompt-hint">
+                        {{ $t('roleConfig.systemPromptHint') }}
+                      </div>
                     </el-form-item>
                     <el-form-item
                       style="display: none"
@@ -461,11 +419,6 @@
       @update-functions="handleUpdateFunctions"
       @dialog-closed="handleDialogClosed"
     />
-    <context-provider-dialog
-      :visible.sync="showContextProviderDialog"
-      :providers="currentContextProviders"
-      @confirm="handleUpdateContext"
-    />
     <tts-advanced-settings
       :visible.sync="showTtsAdvancedDialog"
       :settings="ttsSettings"
@@ -490,7 +443,6 @@ import Api from "@/apis/api";
 import { getServiceUrl } from "@/apis/api";
 import RequestService from "@/apis/httpRequest";
 import FunctionDialog from "@/components/FunctionDialog.vue";
-import ContextProviderDialog from "@/components/ContextProviderDialog.vue";
 import TtsAdvancedSettings from "@/components/TtsAdvancedSettings.vue";
 import AgentSnapshotDialog from "@/components/AgentSnapshotDialog.vue";
 import HeaderBar from "@/components/HeaderBar.vue";
@@ -500,7 +452,7 @@ import VersionFooter from "@/components/VersionFooter.vue";
 
 export default {
   name: "RoleConfigPage",
-  components: { HeaderBar, FunctionDialog, ContextProviderDialog, TtsAdvancedSettings, AgentSnapshotDialog, VersionFooter },
+  components: { HeaderBar, FunctionDialog, TtsAdvancedSettings, AgentSnapshotDialog, VersionFooter },
   data() {
     return {
       showContextProviderDialog: false,
@@ -543,12 +495,12 @@ export default {
         { label: this.$t("roleConfig.slm"), key: "slmModelId", type: "SLM" },
         { label: this.$t("roleConfig.vllm"), key: "vllmModelId", type: "VLLM" },
         { label: this.$t("roleConfig.intent"), key: "intentModelId", type: "Intent" },
-        { label: this.$t("roleConfig.memory"), key: "memModelId", type: "Memory" },
         { label: this.$t("roleConfig.tts"), key: "ttsModelId", type: "TTS" },
       ],
       llmModeTypeMap: new Map(),
       modelOptions: {},
       templates: [],
+      selectedRoleTemplateId: null,
       loadingTemplate: false,
       voiceOptions: [],
       voiceDetails: {}, // 保存完整的音色信息
@@ -594,6 +546,12 @@ export default {
     };
   },
   computed: {
+    headerTitle() {
+      const selected = this.templates.find(
+        (item) => item.id === this.selectedRoleTemplateId
+      );
+      return (selected && selected.agentName) || this.form.agentName;
+    },
     configInteractionBlocked() {
       return this.agentReloading
         || this.voiceOptionsLoading
@@ -825,6 +783,7 @@ export default {
             },
           };
           this.fetchVoiceOptions("");
+          this.selectedRoleTemplateId = null;
           this.dynamicTags = [];
           this.currentFunctions = [];
           this.$message.success({
@@ -837,15 +796,35 @@ export default {
     fetchTemplates() {
       Api.agent.getAgentTemplate(({ data }) => {
         if (data.code === 0) {
-          this.templates = data.data;
+          this.templates = (data.data || []).filter(
+            (item) => Number(item.isEnabled) === 1
+          );
+          this.syncSelectedRoleFromForm();
         } else {
           this.$message.error(data.msg || i18n.t("roleConfig.fetchTemplatesFailed"));
         }
       });
     },
-    selectTemplate(template) {
-      if (this.loadingTemplate) return;
-      this.loadingTemplate = true;
+    syncSelectedRoleFromForm() {
+      if (!this.templates.length) {
+        return;
+      }
+      const matched = this.templates.find(
+        (item) =>
+          item.systemPrompt &&
+          item.systemPrompt === this.form.systemPrompt &&
+          (!item.ttsVoiceId || item.ttsVoiceId === this.form.ttsVoiceId)
+      );
+      this.selectedRoleTemplateId = matched ? matched.id : null;
+    },
+    handleDefaultRoleChange(roleId) {
+      if (!roleId) {
+        return;
+      }
+      const template = this.templates.find((item) => item.id === roleId);
+      if (!template) {
+        return;
+      }
       try {
         this.applyTemplateData(template);
         this.$message.success({
@@ -857,9 +836,7 @@ export default {
           message: i18n.t("roleConfig.applyTemplateFailed"),
           showClose: true,
         });
-        console.error("应用模板失败:", error);
-      } finally {
-        this.loadingTemplate = false;
+        console.error("应用默认角色失败:", error);
       }
     },
     applyTemplateData(templateData) {
@@ -867,21 +844,11 @@ export default {
       const currentLanguage = this.selectedLanguage;
       this.form = {
         ...this.form,
-        agentName: templateData.agentName || this.form.agentName,
         ttsVoiceId: templateData.ttsVoiceId || this.form.ttsVoiceId,
-        chatHistoryConf: templateData.chatHistoryConf || this.form.chatHistoryConf,
         systemPrompt: templateData.systemPrompt || this.form.systemPrompt,
-        summaryMemory: templateData.summaryMemory || this.form.summaryMemory,
-        langCode: templateData.langCode || this.form.langCode,
         model: {
+          ...this.form.model,
           ttsModelId: templateData.ttsModelId || this.form.model.ttsModelId,
-          vadModelId: templateData.vadModelId || this.form.model.vadModelId,
-          asrModelId: templateData.asrModelId || this.form.model.asrModelId,
-          llmModelId: templateData.llmModelId || this.form.model.llmModelId,
-          slmModelId: templateData.llmModelId || this.form.model.slmModelId,
-          vllmModelId: templateData.vllmModelId || this.form.model.vllmModelId,
-          memModelId: templateData.memModelId || this.form.model.memModelId,
-          intentModelId: templateData.intentModelId || this.form.model.intentModelId,
         },
       };
       if (templateData.ttsLanguage) {
@@ -996,6 +963,7 @@ export default {
               },
             };
             this.selectedLanguage = agentData.ttsLanguage || "";
+            this.syncSelectedRoleFromForm();
             this.voiceOptions = [];
             this.voiceDetails = {};
             this.languageOptions = [];
@@ -1556,7 +1524,8 @@ export default {
       // 如果点击的是当前正在播放的音频，则切换暂停/播放状态
       if (this.playingVoice && this.currentPlayingVoiceId === voiceId) {
         if (this.isPaused) {
-          // 从暂停状态恢复播放
+          // 每次播放都从头开始，避免暂停后继续播放
+          this.currentAudio.currentTime = 0;
           this.currentAudio.play().catch((error) => {
             console.error("恢复播放失败:", error);
             this.$message.warning(this.$t('roleConfig.cannotResumeAudio'));
@@ -1593,6 +1562,9 @@ export default {
       // 重置播放状态
       this.isPaused = false;
       this.currentPlayingVoiceId = targetVoiceId;
+      window.dispatchEvent(
+        new CustomEvent("voice-preview-play", { detail: "role-config-preview" })
+      );
 
       try {
         // 从保存的音色详情中获取音频URL
@@ -1897,8 +1869,24 @@ export default {
     this.agentTagsFetchSeq += 1;
     this.currentVersionFetchSeq += 1;
     this.voiceFetchSeq += 1;
+    if (this.voicePreviewHandler) {
+      window.removeEventListener("voice-preview-play", this.voicePreviewHandler);
+      this.voicePreviewHandler = null;
+    }
   },
   async mounted() {
+    this.voicePreviewHandler = (event) => {
+      if (event.detail === "role-config-preview") {
+        return;
+      }
+      if (this.currentAudio) {
+        this.currentAudio.pause();
+        this.currentAudio = null;
+      }
+      this.playingVoice = false;
+      this.isPaused = false;
+    };
+    window.addEventListener("voice-preview-play", this.voicePreviewHandler);
     this.lastValidTtsDraft = this.captureTtsDraft();
     const agentId = this.$route.query.agentId;
     if (agentId) {
@@ -2113,6 +2101,14 @@ export default {
 
 .form-textarea {
   width: 100%;
+}
+
+.system-prompt-hint {
+  width: 100%;
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #909399;
 }
 
 .voice-select-wrapper {

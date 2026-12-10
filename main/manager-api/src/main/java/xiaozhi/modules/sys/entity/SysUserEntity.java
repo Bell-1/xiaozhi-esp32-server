@@ -30,6 +30,10 @@ public class SysUserEntity extends BaseEntity {
      */
     private Integer superAdmin;
     /**
+     * 租户ID
+     */
+    private Long tenantId;
+    /**
      * 状态 0：停用 1：正常
      */
     private Integer status;

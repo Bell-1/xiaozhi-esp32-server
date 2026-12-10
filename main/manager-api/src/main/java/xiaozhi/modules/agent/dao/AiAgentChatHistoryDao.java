@@ -1,6 +1,8 @@
 package xiaozhi.modules.agent.dao;
 
+import java.util.Date;
 import java.util.List;
+import java.util.Map;
 
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -26,6 +28,18 @@ public interface AiAgentChatHistoryDao extends BaseMapper<AgentChatHistoryEntity
      */
     IPage<AgentChatSessionDTO> selectSessionPage(@Param("page") IPage<AgentChatSessionDTO> page,
             @Param("agentId") String agentId);
+
+    /**
+     * 按设备MAC查询会话列表（按 session_id 聚合，最新会话在前）
+     */
+    List<AgentChatSessionDTO> selectSessionListByMac(@Param("macAddress") String macAddress,
+            @Param("limit") int limit);
+
+    /**
+     * 按设备MAC查询按天聚合的使用统计
+     */
+    List<Map<String, Object>> selectUsageByDay(@Param("macAddress") String macAddress,
+            @Param("startTime") Date startTime);
 
     /**
      * 根据智能体ID删除聊天历史记录

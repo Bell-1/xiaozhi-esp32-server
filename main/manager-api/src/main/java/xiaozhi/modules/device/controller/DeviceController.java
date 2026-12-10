@@ -25,6 +25,7 @@ import xiaozhi.common.user.UserDetail;
 import xiaozhi.common.utils.Result;
 import xiaozhi.modules.device.dto.DeviceAddressBookAliasDTO;
 import xiaozhi.modules.device.dto.DeviceAddressBookPermissionDTO;
+import xiaozhi.modules.agent.service.AgentService;
 import xiaozhi.modules.device.dto.DeviceManualAddDTO;
 import xiaozhi.modules.device.dto.DeviceRegisterDTO;
 import xiaozhi.modules.device.dto.DeviceToolsCallReqDTO;
@@ -45,13 +46,15 @@ public class DeviceController {
     private final DeviceAddressBookService deviceAddressBookService;
     private final RedisUtils redisUtils;
     private final SysParamsService sysParamsService;
+    private final AgentService agentService;
 
     public DeviceController(DeviceService deviceService, DeviceAddressBookService deviceAddressBookService,
-            RedisUtils redisUtils, SysParamsService sysParamsService) {
+            RedisUtils redisUtils, SysParamsService sysParamsService, AgentService agentService) {
         this.deviceService = deviceService;
         this.deviceAddressBookService = deviceAddressBookService;
         this.redisUtils = redisUtils;
         this.sysParamsService = sysParamsService;
+        this.agentService = agentService;
     }
 
     @PostMapping("/bind/{agentId}/{deviceCode}")
@@ -88,7 +91,11 @@ public class DeviceController {
     @RequiresPermissions("sys:role:normal")
     public Result<List<UserShowDeviceListVO>> getUserDevices(@PathVariable String agentId) {
         UserDetail user = SecurityUser.getUser();
-        List<UserShowDeviceListVO> devices = deviceService.getUserDeviceList(user.getId(), agentId);
+        // 运营后台按智能体展示全部设备，权限限定为该智能体所有者或超管
+        if (!agentService.checkAgentPermission(agentId, user.getId())) {
+            return new Result<List<UserShowDeviceListVO>>().error(ErrorCode.NO_PERMISSION);
+        }
+        List<UserShowDeviceListVO> devices = deviceService.getAgentDeviceList(agentId);
         return new Result<List<UserShowDeviceListVO>>().ok(devices);
     }
 

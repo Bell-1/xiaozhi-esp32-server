@@ -109,6 +109,27 @@ public class AgentTemplateEntity implements Serializable {
      * 总结记忆
      */
     private String summaryMemory;
+
+    /**
+     * 简介
+     */
+    private String intro;
+
+    /**
+     * 适用年龄
+     */
+    private String ageRange;
+
+    /**
+     * 头像/图标
+     */
+    private String avatar;
+
+    /**
+     * 是否启用（1是）
+     */
+    private Integer isEnabled;
+
     /**
      * 语言编码
      */

@@ -78,7 +78,7 @@ def test_missing_or_empty_devices_does_not_raise(plugin):
 
 
 def test_without_hass_functions_prompt_unchanged():
-    conn = FakeConn(_plugin(devices=["客厅,玩具灯,switch.toy_lamp"]), functions=("get_weather",))
+    conn = FakeConn(_plugin(devices=["客厅,玩具灯,switch.toy_lamp"]), functions=("get-weather-now",))
     append_devices_to_prompt(conn)
     assert conn.prompt == BASE_PROMPT
     assert conn.dialogue.system_messages == []

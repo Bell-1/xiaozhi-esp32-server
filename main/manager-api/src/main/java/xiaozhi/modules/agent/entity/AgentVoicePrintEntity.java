@@ -24,9 +24,13 @@ public class AgentVoicePrintEntity {
     @TableId(type = IdType.ASSIGN_UUID)
     private String id;
     /**
-     * 关联的智能体id
+     * 关联的智能体id（可为空，声纹归属用户，不再强依赖智能体）
      */
     private String agentId;
+    /**
+     * 归属家长用户ID
+     */
+    private Long ownerAppUserId;
     /**
      * 关联的音频id
      */
