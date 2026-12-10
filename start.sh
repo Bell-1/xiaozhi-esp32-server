@@ -13,6 +13,14 @@ RUN="$ROOT/.run"
 LOGS="$ROOT/logs"
 mkdir -p "$RUN" "$LOGS"
 
+# 加载本地环境变量（.env 已被 .gitignore 忽略）
+if [ -f "$ROOT/.env" ]; then
+  set -a
+  # shellcheck disable=SC1091
+  . "$ROOT/.env"
+  set +a
+fi
+
 export PATH="/opt/homebrew/bin:/opt/homebrew/opt/openjdk@21/bin:/opt/homebrew/opt/maven/bin:$HOME/.local/bin:$PATH"
 export JAVA_HOME="${JAVA_HOME:-/opt/homebrew/opt/openjdk@21}"
 

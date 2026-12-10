@@ -3,6 +3,7 @@
 import asyncio
 import os
 import json
+import re
 from typing import Dict, Any, List
 
 from mcp.types import LoggingMessageNotificationParams
@@ -13,6 +14,22 @@ from .mcp_client import ServerMCPClient
 
 TAG = __name__
 logger = setup_logging()
+
+_ENV_VAR_PATTERN = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+
+
+def _expand_env_vars(text: str) -> str:
+    """展开配置中的 ${VAR} 环境变量，未定义的变量保留原样"""
+    missing = sorted(
+        {name for name in _ENV_VAR_PATTERN.findall(text) if name not in os.environ}
+    )
+    if missing:
+        logger.bind(tag=TAG).warning(
+            f"MCP配置缺少环境变量: {', '.join(missing)}，将保留原占位符"
+        )
+    return _ENV_VAR_PATTERN.sub(
+        lambda match: os.environ.get(match.group(1), match.group(0)), text
+    )
 
 
 class ServerMCPManager:
@@ -38,7 +55,7 @@ class ServerMCPManager:
 
         try:
             with open(self.config_path, "r", encoding="utf-8") as f:
-                config = json.load(f)
+                config = json.loads(_expand_env_vars(f.read()))
             return config.get("mcpServers", {})
         except Exception as e:
             logger.bind(tag=TAG).error(

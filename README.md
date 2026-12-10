@@ -186,6 +186,54 @@ OTA接口地址: https://2662r3426b.vicp.fun/xiaozhi/ota/
 Websocket接口地址: wss://2662r3426b.vicp.fun/xiaozhi/v1/
 ```
 
+#### 🔐 环境变量与敏感配置
+
+仓库不保存真实密钥。`.env` 和 `main/xiaozhi-server/data/.mcp_server_settings.json` 均已被 `.gitignore` 忽略，请基于 `.env.example` 创建本地配置：
+
+```bash
+cp .env.example .env
+vim .env
+./start.sh            # start.sh 会自动加载 .env
+```
+
+手动启动服务时请先导出环境变量：
+
+```bash
+set -a; source .env; set +a
+```
+
+常用环境变量：
+
+| 变量 | 说明 | 默认值 |
+|---|---|---|
+| `MYSQL_USERNAME` / `MYSQL_PASSWORD` | MySQL 账号密码 | `root` / `123456` |
+| `MYSQL_ROOT_PASSWORD` | Docker MySQL root 密码 | `123456` |
+| `REDIS_HOST` / `REDIS_PORT` / `REDIS_PASSWORD` | Redis 连接 | `127.0.0.1` / `6379` / 空 |
+| `XIAOZHI_SERVICE_TOKEN` | manager-api 与 xiaozhi-server 内部鉴权 token | `xiaozhi-internal-2026` |
+| `KNIFE4J_USERNAME` / `KNIFE4J_PASSWORD` | Knife4j 文档认证 | `admin` / `admin` |
+| `QWEATHER_API_BASE` / `QWEATHER_API_KEY` | MCP 和风天气服务 | 无 |
+
+> 生产环境务必覆盖 `XIAOZHI_SERVICE_TOKEN`、MySQL/Redis 密码，不要使用默认值。
+
+MCP 配置支持 `${VAR}` 环境变量引用，例如：
+
+```json
+{
+  "mcpServers": {
+    "qweather": {
+      "command": "npx",
+      "args": ["-y", "qweather-mcp"],
+      "env": {
+        "QWEATHER_API_BASE": "${QWEATHER_API_BASE}",
+        "QWEATHER_API_KEY": "${QWEATHER_API_KEY}"
+      }
+    }
+  }
+}
+```
+
+> 历史迁移 `main/manager-api/src/main/resources/db/changelog/202504112058.sql` 中包含一个旧的和风天气 API Key，属于上游历史数据。新迁移 `202612091200.sql` 已删除该参数；如果这个 Key 仍有效，请到和风天气控制台轮换或删除。
+
 #### 🚩 配置说明和推荐
 > [!Note]
 > 本项目提供两种配置方案：
