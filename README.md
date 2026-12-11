@@ -211,9 +211,12 @@ set -a; source .env; set +a
 | `REDIS_HOST` / `REDIS_PORT` / `REDIS_PASSWORD` | Redis 连接 | `127.0.0.1` / `6379` / 空 |
 | `XIAOZHI_SERVICE_TOKEN` | manager-api 与 xiaozhi-server 内部鉴权 token | `xiaozhi-internal-2026` |
 | `KNIFE4J_USERNAME` / `KNIFE4J_PASSWORD` | Knife4j 文档认证 | `renren` / `admin` |
-| `QWEATHER_API_BASE` / `QWEATHER_API_KEY` | MCP 和风天气服务 | 无 |
+| `QWEATHER_API_HOST` / `QWEATHER_API_KEY` | MCP 和风天气服务 | 无 |
+| `DASHSCOPE_API_KEY` | 百炼 AutoMCP 访问密钥 | 无 |
 
 > 生产环境务必覆盖 `XIAOZHI_SERVICE_TOKEN`、MySQL/Redis 密码，不要使用默认值。
+>
+> `@innel/qweather-mcp` 首次通过 `npx` 运行需要下载依赖，冷启动可能超过 MCP 初始化超时。可先执行 `npm i -g @innel/qweather-mcp`，再把配置里的 `command` 改为 `qweather-mcp` 并去掉 `args`。
 
 MCP 配置支持 `${VAR}` 环境变量引用，例如：
 
@@ -222,15 +225,33 @@ MCP 配置支持 `${VAR}` 环境变量引用，例如：
   "mcpServers": {
     "qweather": {
       "command": "npx",
-      "args": ["-y", "qweather-mcp"],
+      "args": ["-y", "@innel/qweather-mcp"],
       "env": {
-        "QWEATHER_API_BASE": "${QWEATHER_API_BASE}",
+        "QWEATHER_API_HOST": "${QWEATHER_API_HOST}",
         "QWEATHER_API_KEY": "${QWEATHER_API_KEY}"
       }
     }
   }
 }
 ```
+
+百炼 AutoMCP 配置示例：
+
+```json
+{
+  "mcpServers": {
+    "bailian-automcp": {
+      "url": "https://dashscope.aliyuncs.com/api/v1/mcps/AutoMCP/mcp",
+      "transport": "streamable-http",
+      "headers": {
+        "Authorization": "Bearer ${DASHSCOPE_API_KEY}"
+      }
+    }
+  }
+}
+```
+
+> 需要先在百炼 MCP 广场开通 AutoMCP，并使用百炼通用 API Key。若控制台给出的 mcpCode 不是 `AutoMCP`，替换 URL 中的这一段。AutoMCP 会动态聚合大量工具，接入后请关注工具数量对上下文长度的影响。
 
 > 历史迁移 `main/manager-api/src/main/resources/db/changelog/202504112058.sql` 中包含一个旧的和风天气 API Key，属于上游历史数据。新迁移 `202612091200.sql` 已删除该参数；如果这个 Key 仍有效，请到和风天气控制台轮换或删除。
 
